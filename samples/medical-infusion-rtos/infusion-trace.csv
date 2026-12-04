@@ -1,0 +1,21 @@
+time_us,cpu,class,event,pid,tid,thread,prio,policy,partition,budget_pct,detail
+0,0,THREAD,THRUNNING,2105,1,audit_flash_sync,18,FIFO,Logging,20,lock=valve_state_mtx
+120,0,THREAD,THREADY,2101,1,bolus_pid_loop,60,FIFO,Safety_Control,50,wakeup=1ms_tick
+132,0,THREAD,THRUNNING,2101,1,bolus_pid_loop,60,FIFO,Safety_Control,50,dispatch
+150,0,THREAD,THMUTEX,2101,1,bolus_pid_loop,60,FIFO,Safety_Control,50,mutex=valve_state_mtx owner=audit_flash_sync:18
+165,0,THREAD,THRUNNING,2210,3,ui_waveform_render,35,RR,Display_UI,20,preempt_medium_prio
+320,0,INT,INT_ENTR,0,0,irq_72,255,FIFO,Kernel,,irq=72
+360,0,INT,INT_EXIT,0,0,irq_72,255,FIFO,Kernel,,irq=72
+430,0,INT,INT_ENTR,0,0,irq_72,255,FIFO,Kernel,,irq=72
+470,0,INT,INT_EXIT,0,0,irq_72,255,FIFO,Kernel,,irq=72
+540,0,INT,INT_ENTR,0,0,irq_72,255,FIFO,Kernel,,irq=72
+580,0,INT,INT_EXIT,0,0,irq_72,255,FIFO,Kernel,,irq=72
+640,0,INT,INT_ENTR,0,0,irq_72,255,FIFO,Kernel,,irq=72
+680,0,INT,INT_EXIT,0,0,irq_72,255,FIFO,Kernel,,irq=72
+700,0,THREAD,THRUNNING,2210,3,ui_waveform_render,35,RR,Display_UI,20,render_burst
+1090,0,THREAD,THRUNNING,2105,1,audit_flash_sync,18,FIFO,Logging,20,unlock=valve_state_mtx
+1110,0,THREAD,THREADY,2101,1,bolus_pid_loop,60,FIFO,Safety_Control,50,unblocked
+1980,0,THREAD,THRUNNING,2101,1,bolus_pid_loop,60,FIFO,Safety_Control,50,bolus_step_late
+2010,0,COMM,MSG_SENDV,2101,1,bolus_pid_loop,60,FIFO,Safety_Control,50,ch=valve_drv
+2045,0,COMM,MSG_REPLYV,2101,1,bolus_pid_loop,60,FIFO,Safety_Control,50,ch=valve_drv
+2100,0,THREAD,THNANOSLEEP,2101,1,bolus_pid_loop,60,FIFO,Safety_Control,50,done

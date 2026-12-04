@@ -1,0 +1,9 @@
+# Medical Infusion Pump QNX 8.0 Security Policy
+type io_sock_t;
+type pump_ctrl_t;
+
+allow io_sock_t self:ability pathspace interrupt nonroot;
+allow_attach io_sock_t /dev/socket;
+
+allow pump_ctrl_t self:ability pathspace interrupt nonroot;
+allow_attach pump_ctrl_t /dev/infusion_bolus;

@@ -1,0 +1,25 @@
+[virtual=aarch64le,raw] .bootstrap = {
+    startup-qemu-virt -D pl011
+    PATH=/proc/boot:/bin:/usr/bin LD_LIBRARY_PATH=/proc/boot:/lib:/usr/lib procnto-smp-instr -v
+}
+
+[+script] .script = {
+    display_msg "Booting QNXScope Reference Sensor Node (QNX OS 8.0 aarch64le)"
+    slogger2 -b 128
+    waitfor /dev/slog 4
+    on -T io_sock_t -u 120:120 io-sock -m pci -d vtnet
+    waitfor /dev/socket 5
+    sysctl -w qnx.priority=24
+    sysctl -w net.isr.maxthreads=2
+    ifconfig vtnet0 10.0.2.15/24 up
+    on -T sensor_resmgr_t -u 100:100 qnx8_sensor_resmgr &
+}
+
+[autoso]
+[uid=0 gid=0 perms=0444] /proc/boot/secpol.bin=secpol.bin
+mods-pci.so
+slogger2
+io-sock
+sysctl
+ifconfig
+qnx8_sensor_resmgr

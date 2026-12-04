@@ -1,0 +1,15 @@
+time_us,cpu,class,event,pid,tid,thread,prio,policy,partition,budget_pct,detail
+100,0,THREAD,THRUNNING,4102,1,can_rx_worker,24,FIFO,ADAS_Control,45,lock=can_bus_mtx
+210,0,THREAD,THREADY,4101,1,adas_brake_ctrl,63,FIFO,ADAS_Control,45,wakeup=timer_1khz
+225,0,THREAD,THRUNNING,4101,1,adas_brake_ctrl,63,FIFO,ADAS_Control,45,dispatch
+245,0,THREAD,THMUTEX,4101,1,adas_brake_ctrl,63,FIFO,ADAS_Control,45,mutex=can_bus_mtx owner=can_rx_worker:24
+260,0,THREAD,THRUNNING,4150,2,ota_decompress,40,RR,Infotainment,25,preempt_medium_prio
+680,0,INT,INT_ENTR,0,0,irq_48,255,FIFO,Kernel,,irq=48
+910,0,INT,INT_EXIT,0,0,irq_48,255,FIFO,Kernel,,irq=48
+950,0,THREAD,THRUNNING,4150,2,ota_decompress,40,RR,Infotainment,25,resume_decompress
+1420,0,THREAD,THRUNNING,4102,1,can_rx_worker,24,FIFO,ADAS_Control,45,unlock=can_bus_mtx
+1430,0,THREAD,THREADY,4101,1,adas_brake_ctrl,63,FIFO,ADAS_Control,45,unblocked
+1720,0,THREAD,THRUNNING,4101,1,adas_brake_ctrl,63,FIFO,ADAS_Control,45,brake_actuate
+1740,0,COMM,MSG_SENDV,4101,1,adas_brake_ctrl,63,FIFO,ADAS_Control,45,ch=actuator_ch
+1820,0,COMM,MSG_REPLYV,4101,1,adas_brake_ctrl,63,FIFO,ADAS_Control,45,ch=actuator_ch
+1900,0,THREAD,THNANOSLEEP,4101,1,adas_brake_ctrl,63,FIFO,ADAS_Control,45,cycle_done

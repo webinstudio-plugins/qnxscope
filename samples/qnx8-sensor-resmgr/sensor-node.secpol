@@ -1,0 +1,9 @@
+# Hardened QNX OS 8.0 Security Policy (compiled via secpolcompile -o secpol.bin sensor-node.secpol)
+type io_sock_t;
+type sensor_resmgr_t;
+
+allow io_sock_t self:ability pathspace interrupt nonroot;
+allow_attach io_sock_t /dev/socket;
+
+allow sensor_resmgr_t self:ability pathspace interrupt nonroot;
+allow_attach sensor_resmgr_t /dev/qnxscope_imu;
