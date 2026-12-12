@@ -1,3 +1,7 @@
+import { summarize } from './fixer.js';
+export { planFix, fixSummary, fileKind, summarize } from './fixer.js';
+export { simulateAps, compareAps, exportApsConfig, defaultApsConfig, SCENARIOS, POLICIES, PARTITIONS } from './aps_simulator.js';
+export { toSarif, toJUnit, toMarkdown, formatReport } from './reporters.js';
 import { analyzeBuildfile } from './buildfile_analyzer.js';
 import { analyzeSecpol } from './secpol_analyzer.js';
 import { analyzeTrace } from './trace_analyzer.js';
@@ -23,54 +27,20 @@ export function analyzeProjectBundle({
   sourceName = 'main.c',
   arch = 'aarch64le',
 }) {
-  const buildReport = buildfile ? analyzeBuildfile(buildfile, buildfileName) : null;
-  const secpolReport = secpol ? analyzeSecpol(secpol, secpolName) : null;
-  const traceReport = trace ? analyzeTrace(trace, traceName) : null;
-  const portReport = source ? scanPortingSource(source, sourceName) : null;
+  const buildReport = buildfile?.trim() ? analyzeBuildfile(buildfile, buildfileName) : null;
+  const secpolReport = secpol?.trim() ? analyzeSecpol(secpol, secpolName) : null;
+  const traceReport = trace?.trim() ? analyzeTrace(trace, traceName) : null;
+  const portReport = source?.trim() ? scanPortingSource(source, sourceName) : null;
   const toolchain = generateToolchainBundle({
     arch: buildReport?.metadata?.architecture && buildReport.metadata.architecture.includes('x86') ? 'x86_64' : arch,
-    projectName: name.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+    projectName: name.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'qnx8_app',
     instrumented: buildReport?.metadata?.isInstrumentedKernel ?? true,
   });
 
-  const scores = [
-    buildReport?.readinessScore,
-    secpolReport?.securityScore,
-    traceReport?.healthScore,
-    portReport?.portScore,
-  ].filter((v) => typeof v === 'number');
-
-  const overallScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 100;
-
-  const criticalTotal =
-    (buildReport?.counts.critical || 0) +
-    (secpolReport?.counts.critical || 0) +
-    (traceReport?.anomalies.filter((a) => a.severity === 'critical').length || 0) +
-    (portReport?.counts.critical || 0);
-
-  const highTotal =
-    (buildReport?.counts.high || 0) +
-    (secpolReport?.counts.high || 0) +
-    (traceReport?.anomalies.filter((a) => a.severity === 'high').length || 0) +
-    (portReport?.counts.high || 0);
-
-  return {
-    name,
-    overallScore,
-    verdict: criticalTotal > 0 ? 'BLOCK_RELEASE' : highTotal > 0 ? 'NEEDS_REVIEW' : 'QNX8_VERIFIED',
-    totals: {
-      critical: criticalTotal,
-      high: highTotal,
-      findings:
-        (buildReport?.counts.total || 0) +
-        (secpolReport?.counts.total || 0) +
-        (traceReport?.anomalies.length || 0) +
-        (portReport?.counts.total || 0),
-    },
-    buildReport,
-    secpolReport,
-    traceReport,
-    portReport,
-    toolchain,
-  };
+  const reports = { buildReport, secpolReport, traceReport, portReport };
+  const plans = Object.values(reports).filter(Boolean).map(before => ({ before }));
+  const summary = summarize(plans);
+  const incomplete = plans.length < 4 || traceReport?.grade === 'NO_DATA';
+  if (incomplete && !summary.totals.critical) summary.verdict = 'NO_DATA';
+  return { name, ...summary, incomplete, ...reports, toolchain };
 }

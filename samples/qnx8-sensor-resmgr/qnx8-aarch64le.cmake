@@ -1,5 +1,5 @@
 # QNX SDP 8.0 Cross-Compile Toolchain (aarch64le)
-# Generated and verified by QNXScope 8.0
+# Host example for an SDP 8.0 environment
 set(CMAKE_SYSTEM_NAME QNX)
 set(CMAKE_SYSTEM_VERSION 8.0)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
@@ -17,8 +17,9 @@ set(CMAKE_CXX_COMPILER "${QNX_HOST}/usr/bin/q++")
 set(CMAKE_C_COMPILER_TARGET "gcc_ntoaarch64le")
 set(CMAKE_CXX_COMPILER_TARGET "gcc_ntoaarch64le")
 
-set(CMAKE_C_FLAGS_INIT "-Vgcc_ntoaarch64le -Wall -Wextra -D_QNX_SOURCE")
-set(CMAKE_CXX_FLAGS_INIT "-Vgcc_ntoaarch64le -Wall -Wextra -D_QNX_SOURCE")
+# CMake supplies -V from CMAKE_<LANG>_COMPILER_TARGET for QCC.
+set(CMAKE_C_FLAGS_INIT "-Wall -Wextra -D_QNX_SOURCE")
+set(CMAKE_CXX_FLAGS_INIT "-Wall -Wextra -D_QNX_SOURCE")
 
 set(CMAKE_FIND_ROOT_PATH "${QNX_TARGET}/aarch64le")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)

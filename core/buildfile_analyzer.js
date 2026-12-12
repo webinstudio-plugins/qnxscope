@@ -3,7 +3,31 @@
  * Zero-dependency ESM engine shared by the QNXScope host CLI and web workbench.
  */
 
+import { buildUnifiedDiff, textBuffer } from './diff.js';
+export { buildUnifiedDiff };
+
 export const BUILDFILE_RULES = {
+  QNX8_UNCLOSED_SECTION: {
+    id: 'QNX8_UNCLOSED_SECTION',
+    severity: 'critical',
+    category: 'Image Packaging',
+    title: 'Buildfile section has no closing brace',
+    docRef: 'QNX OS 8.0 Building Embedded Systems — Buildfile syntax',
+  },
+  QNX8_RUNTIME_LINKER: {
+    id: 'QNX8_RUNTIME_LINKER',
+    severity: 'high',
+    category: 'Image Packaging',
+    title: 'The runtime linker is separate from libc',
+    docRef: 'QNX OS 8.0 Building Embedded Systems — Shared libraries',
+  },
+  QNX8_APS_DISCONTINUED: {
+    id: 'QNX8_APS_DISCONTINUED',
+    severity: 'critical',
+    category: 'Scheduling',
+    title: 'Legacy APS configuration is unavailable on QNX OS 8.0',
+    docRef: 'SDP 8.0 Component Discontinuation Notice — General/system',
+  },
   QNX8_ARCH_32BIT: {
     id: 'QNX8_ARCH_32BIT',
     severity: 'critical',
@@ -29,7 +53,7 @@ export const BUILDFILE_RULES = {
     id: 'QNX8_IOSOCK_MISSING_BUS_MODULE',
     severity: 'high',
     category: 'Networking (io-sock)',
-    title: 'io-sock requires explicit bus modules (-m pci / usb / fdt) in QNX 8.0',
+    title: 'PCI driver launched without an explicit bus module',
     docRef: 'QNX 8.0 io-sock — Modular Driver Loading (mods-pci.so)',
   },
   QNX8_LIBSOCKET_STATIC: {
@@ -64,14 +88,14 @@ export const BUILDFILE_RULES = {
     id: 'QNX8_MISSING_AUTOSO',
     severity: 'info',
     category: 'Image Packaging',
-    title: 'Consider [autoso] attribute to auto-resolve ELF shared libraries',
-    docRef: 'QNX 8.0 mkifs — [autoso] Attribute',
+    title: 'Consider [autoso=add] attribute to auto-resolve ELF shared libraries',
+    docRef: 'QNX 8.0 mkifs — [autoso=add] Attribute',
   },
   QNX8_UNCONFINED_ROOT_DAEMON: {
     id: 'QNX8_UNCONFINED_ROOT_DAEMON',
     severity: 'medium',
     category: 'Security Policy',
-    title: 'Privileged service runs as uid=0 without secpol type transition (on -T)',
+    title: 'Check service credentials and security type transition (on -T)',
     docRef: 'QNX 8.0 Security Policies — Least Privilege & Type Transitions',
   },
   QNX8_INSTRUMENTED_KERNEL_TRACE: {
@@ -83,414 +107,264 @@ export const BUILDFILE_RULES = {
   },
 };
 
-const IOSOCK_SYSCTL_MAP = [
-  {
-    pattern: /timer_pulse_prio\s*=\s*(\d+)/i,
-    flag: 'timer_pulse_prio',
-    sysctl: (m) => `sysctl -w qnx.priority=${m[1]}`,
-    note: 'Replaced by sysctl qnx.priority in QNX 8.0 io-sock.',
-  },
-  {
-    pattern: /taskq_pulse_prio\s*=\s*(\d+)/i,
-    flag: 'taskq_pulse_prio',
-    sysctl: (m) => `sysctl -w qnx.priority=${m[1]}`,
-    note: 'Replaced by sysctl qnx.priority in QNX 8.0 io-sock.',
-  },
-  {
-    pattern: /netisr_threads\s*=\s*(\d+)/i,
-    flag: 'netisr_threads',
-    sysctl: (m) => `sysctl -w net.isr.maxthreads=${m[1]}`,
-    note: 'Replaced by sysctl net.isr.maxthreads in QNX 8.0 io-sock.',
-  },
-  {
-    pattern: /\b(npnp_pci|ignore_pci)\b/i,
-    flag: 'npnp_pci / ignore_pci',
-    sysctl: () => 'sysctl -w qnx.pnp.pci=0',
-    note: 'PCI buses are omitted unless explicitly loaded via -m pci; use sysctl qnx.pnp.pci=0 if suppressing PnP.',
-  },
-];
+const TUNABLES = {
+  timer_pulse_prio: 'qnx.priority',
+  taskq_pulse_prio: 'qnx.priority',
+  isr_pulse_prio: 'qnx.priority',
+  netisr_threads: 'net.isr.maxthreads',
+  usb_stack: 'qnx.usb_stack_path',
+  npnp_ofw: 'qnx.pnp.ofw',
+  npnp_pci: 'qnx.pnp.pci',
+  npnp_usb: 'qnx.pnp.usb',
+  iolevel: 'qnx.iolevel',
+};
+const stackToken = /\bio-(?:pkt(?:-[a-z0-9-]+)?|sock)\b/i;
+const scriptToken = /^(?:\[[^\]]*\+script\b[^\]]*\]\s*.*|\.script\s*)=\s*\{$/;
+const pciDriver = /(?:^|\s)-d\s+(?:devs-)?(?:em|igb|ix|re|vtnet_pci)(?:\.so)?(?=\s|$)/;
+const pciModule = /(?:^|\s)-m\s*(?:mods-)?pci(?:\.so)?(?=\s|$)/;
+const libcLink = /^\[type=link\]\s+\/usr\/lib\/ldqnx-64\.so\.2\s*=\s*\/proc\/boot\/libc\.so(?:\.\d+)*$/;
+const archToken = /^(\s*\[\s*virtual\s*=\s*)(armle-v7|armle|armv7le|armv7|x86)(?=\s*[,\]])/i;
+const serviceToken = /^(?:devc-|io-sock\b|sensor_|adas_|pump_|gateway_|telemetry_)/;
 
-/**
- * Compute a simple unified diff between original and migrated text.
- */
-export function buildUnifiedDiff(originalText, migratedText, filename = 'system.build') {
-  const orig = originalText.replace(/\r\n/g, '\n').split('\n');
-  const next = migratedText.replace(/\r\n/g, '\n').split('\n');
-
-  const n = orig.length;
-  const m = next.length;
-  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      if (orig[i] === next[j]) {
-        dp[i][j] = dp[i + 1][j + 1] + 1;
-      } else {
-        dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
-      }
-    }
-  }
-
-  const hunks = [];
-  let i = 0;
-  let j = 0;
-  while (i < n || j < m) {
-    if (i < n && j < m && orig[i] === next[j]) {
-      hunks.push({ type: 'context', oldLine: i + 1, newLine: j + 1, text: orig[i] });
-      i++;
-      j++;
-    } else if (j < m && (i === n || dp[i][j + 1] >= dp[i + 1][j])) {
-      hunks.push({ type: 'add', oldLine: null, newLine: j + 1, text: next[j] });
-      j++;
-    } else {
-      hunks.push({ type: 'del', oldLine: i + 1, newLine: null, text: orig[i] });
-      i++;
-    }
-  }
-
-  const changedCount = hunks.filter((h) => h.type !== 'context').length;
-  const diffLines = [
-    `--- a/${filename} (QNX 7.1 / Input)`,
-    `+++ b/${filename} (QNX 8.0 Migrated)`,
-  ];
-  for (const h of hunks) {
-    const prefix = h.type === 'add' ? '+' : h.type === 'del' ? '-' : ' ';
-    diffLines.push(`${prefix}${h.text}`);
-  }
-
-  return {
-    changedLines: changedCount,
-    hunks,
-    unifiedText: diffLines.join('\n'),
-  };
+function parseBuildfile(lines) {
+  let section = 'files';
+  return lines.map((raw, index) => {
+    const code = raw.replace(/(?:^|\s+)#.*$/, '').trimEnd();
+    const tail = raw.slice(code.length);
+    const text = code.trim();
+    if (text === '}') section = 'files';
+    else if (section === 'files' && scriptToken.test(text)) section = 'script';
+    else if (section === 'files' && /=\s*\{$/.test(text)) section = /\.boot(?:strap)?\b|\[\s*virtual\s*=/.test(text) ? 'bootstrap' : 'inline';
+    const command = text.replace(/^(?:\[[^\]]*\]\s*)+/, '')
+      .replace(/^(?:\w+=\S+\s+)*/, '').replace(/^on\s+(?:(?:-[TuCp]\s*\S+|-d)\s+)*/, '')
+      .replace(/^(?:\/[\w.-]+)+\//, '');
+    const program = command.split(/\s+/)[0];
+    const script = section === 'script';
+    const stack = script && /^io-(?:pkt(?:-[a-z0-9-]+)?|sock)$/i.test(program);
+    return { line: index + 1, raw, code, tail, text, program, command, script, stack, section, indent: raw.match(/^\s*/)[0] };
+  });
 }
 
-/**
- * Analyze a QNX mkifs .build file and generate a QNX 8.0 migrated patch.
- */
-export function analyzeBuildfile(source, filename = 'system.build') {
-  const normalized = String(source || '').replace(/\r\n/g, '\n');
-  const lines = normalized.split('\n');
-
-  const findings = [];
-  const metadata = {
-    filename,
-    lineCount: lines.length,
-    architecture: 'unknown',
-    kernelBinary: null,
-    isInstrumentedKernel: false,
-    hasAutoso: false,
-    hasSecpolBinary: false,
-    hasSlogger2: false,
-    hasWaitforSlog: false,
-    hasWaitforSocket: false,
-    networkStack: 'none',
-    services: [],
-    sharedLibsCount: 0,
-  };
-
-  let inScript = false;
-  let scriptStartLine = -1;
-  let sloggerLine = -1;
-  let firstServiceAfterSlogger = -1;
-  let ioSockLine = -1;
-  let netConfigLine = -1;
-  let traceloggerLine = -1;
-  let hasPciOrUsbModule = false;
-  let hasModsPciFile = false;
-
-  // First pass: gather structural facts
-  for (let idx = 0; idx < lines.length; idx++) {
-    const raw = lines[idx];
-    const lineNo = idx + 1;
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-
-    if (/\[virtual\s*=\s*([^\],]+)/i.test(trimmed)) {
-      const m = trimmed.match(/\[virtual\s*=\s*([^\],]+)/i);
-      metadata.architecture = m[1].trim();
-    }
-    if (/\[autoso\]/i.test(trimmed)) {
-      metadata.hasAutoso = true;
-    }
-    if (/procnto-smp-instr/i.test(trimmed)) {
-      metadata.kernelBinary = 'procnto-smp-instr';
-      metadata.isInstrumentedKernel = true;
-    } else if (/procnto-smp/i.test(trimmed) && !metadata.kernelBinary) {
-      metadata.kernelBinary = 'procnto-smp';
-    } else if (/procnto-instr/i.test(trimmed) && !metadata.kernelBinary) {
-      metadata.kernelBinary = 'procnto-instr';
-      metadata.isInstrumentedKernel = true;
-    }
-    if (/secpol\.bin/i.test(trimmed)) {
-      metadata.hasSecpolBinary = true;
-    }
-    if (/mods-pci\.so|mods-usb\.so|mods-fdt\.so/i.test(trimmed)) {
-      hasModsPciFile = true;
-    }
-    if (/\.so(\.\d+)?\b/.test(trimmed) && !trimmed.startsWith('io-sock')) {
-      metadata.sharedLibsCount++;
-    }
-
-    if (/\[\+script\]/i.test(trimmed) || /\.script\s*=\s*\{/.test(trimmed)) {
-      inScript = true;
-      scriptStartLine = lineNo;
-    } else if (inScript && trimmed === '}') {
-      inScript = false;
-    }
-
-    if (inScript) {
-      if (/\bslogger2\b/.test(trimmed)) {
-        metadata.hasSlogger2 = true;
-        sloggerLine = lineNo;
-      }
-      if (/waitfor\s+\/dev\/slog/i.test(trimmed)) {
-        metadata.hasWaitforSlog = true;
-      }
-      if (/waitfor\s+\/dev\/socket/i.test(trimmed)) {
-        metadata.hasWaitforSocket = true;
-      }
-      if (/\bio-pkt(?:-[a-z0-9-]+)?\b/i.test(trimmed)) {
-        metadata.networkStack = 'io-pkt (REMOVED)';
-        ioSockLine = lineNo;
-      }
-      if (/\bio-sock\b/i.test(trimmed)) {
-        metadata.networkStack = 'io-sock';
-        ioSockLine = lineNo;
-        if (/-m\s+(pci|usb|fdt|phy|mods-)/i.test(trimmed)) {
-          hasPciOrUsbModule = true;
+// io-sock reads these tunables at startup. Preserve other -o options verbatim.
+function tune(command, diagnose) {
+  const settings = new Map();
+  const notes = [];
+  const ignorePci = /\bignore_pci\b/.test(command);
+  const existing = /\bconfig=/.test(command);
+  const cleaned = command.replace(/\s+-o\s*([^\s#]+)/g, (full, list) => {
+    const keep = [];
+    for (const option of list.split(',')) {
+      const [key, value] = option.split('=');
+      const tunable = Object.hasOwn(TUNABLES, key) ? TUNABLES[key] : null;
+      if (/^ignore_(pci|usb|phy)$/.test(key)) {
+        if (key === 'ignore_pci' && pciDriver.test(command)) {
+          diagnose('The PCI driver selection conflicts with ignore_pci.', 'Resolve the intended bus before converting these options.', false);
+          keep.push(option);
+          continue;
         }
+        diagnose(`${key} is now the default when the module is absent.`, 'Remove this flag and review the bus modules.', true);
+        continue;
       }
-      if (/\b(ifconfig|dhcpcd|dhclient|route|sysctl)\b/i.test(trimmed) && netConfigLine === -1) {
-        netConfigLine = lineNo;
-      }
-      if (/\btracelogger\b/i.test(trimmed)) {
-        traceloggerLine = lineNo;
-      }
-      if (
-        sloggerLine !== -1 &&
-        lineNo > sloggerLine &&
-        firstServiceAfterSlogger === -1 &&
-        !/^(waitfor|display_msg|reopen|procmgr_symlink|#|\})/.test(trimmed)
-      ) {
-        firstServiceAfterSlogger = lineNo;
-      }
-
-      // Collect launched services
-      const svcMatch = trimmed.match(/^(?:on\s+[^\n]+?\s+)?([a-zA-Z0-9_./-]+)(?:\s|$)/);
-      if (
-        svcMatch &&
-        !['display_msg', 'waitfor', 'reopen', 'procmgr_symlink', 'sysctl', 'ifconfig', 'route', 'PATH', '[+script]'].some((k) =>
-          trimmed.startsWith(k)
-        )
-      ) {
-        metadata.services.push({ line: lineNo, command: trimmed });
-      }
-    }
-  }
-
-  // Second pass: emit precise line-level diagnostics + migrated lines
-  const migratedLines = [];
-  const postIoSockSysctls = [];
-  let inScriptPass2 = false;
-  let insertedWaitforSlog = false;
-  let insertedWaitforSocket = false;
-  let addedModsPciAsset = false;
-
-  for (let idx = 0; idx < lines.length; idx++) {
-    const raw = lines[idx];
-    const lineNo = idx + 1;
-    const trimmed = raw.trim();
-    let outLine = raw;
-
-    if (/\[\+script\]/i.test(trimmed) || /\.script\s*=\s*\{/.test(trimmed)) {
-      inScriptPass2 = true;
-    } else if (inScriptPass2 && trimmed === '}') {
-      inScriptPass2 = false;
-    }
-
-    // Rule 1: 32-bit target detection
-    if (/\[virtual\s*=\s*(armle|armv7|x86)(?:,|\])/i.test(trimmed) && !/x86_64/i.test(trimmed)) {
-      const m = trimmed.match(/\[virtual\s*=\s*(armle|armv7|x86)/i);
-      const target32 = m[1];
-      const replacementArch = target32.toLowerCase() === 'x86' ? 'x86_64' : 'aarch64le';
-      findings.push({
-        ...BUILDFILE_RULES.QNX8_ARCH_32BIT,
-        line: lineNo,
-        snippet: trimmed,
-        message: `Virtual target "${target32}" is 32-bit. QNX OS 8.0 exclusively supports 64-bit targets (aarch64le and x86_64).`,
-        remediation: `Change [virtual=${target32},...] to [virtual=${replacementArch},...] and rebuild user binaries with qcc -Vgcc_nto${replacementArch}.`,
-      });
-      outLine = outLine.replace(new RegExp(`(virtual\\s*=\\s*)${target32}`, 'i'), `$1${replacementArch}`);
-    }
-
-    // Rule 2: io-pkt removed
-    if (/\bio-pkt(?:-[a-z0-9-]+)?\b/i.test(trimmed) && !trimmed.startsWith('#')) {
-      const driverMatch = trimmed.match(/-d\s+([a-zA-Z0-9_-]+)/);
-      const drv = driverMatch ? driverMatch[1] : 'e1000';
-      const modernDrv = drv === 'e1000' || drv === 'virtio' ? (drv === 'virtio' ? 'vtnet' : 'em') : drv;
-      findings.push({
-        ...BUILDFILE_RULES.QNX8_IOPKT_REMOVED,
-        line: lineNo,
-        snippet: trimmed,
-        message: `Legacy "${trimmed.match(/io-pkt(?:-[a-z0-9-]+)?/i)[0]}" stack was removed in QNX OS 8.0 and will fail at image assembly or boot.`,
-        remediation: `Replace with io-sock -m pci -d ${modernDrv} (loading mods-pci.so) and move stack tuning options to sysctl -w.`,
-      });
-      if (inScriptPass2) {
-        const indent = raw.match(/^\s*/)[0];
-        outLine = `${indent}io-sock -m pci -d ${modernDrv}`;
+      if (!tunable) { keep.push(option); continue; }
+      const v = key.startsWith('npnp_') ? '0' : value;
+      const supported = key === 'usb_stack' ? /^\/[\w/.-]+$/.test(v) : /^-?\d+$/.test(v);
+      const safe = !existing && supported && option.split('=').length <= 2;
+      diagnose(`${key} maps to ${tunable}.`, safe
+        ? `Put ${tunable}="${v}" in the file passed via io-sock -o config=... before stack startup.`
+        : 'Merge the option into your io-sock startup configuration manually.', safe);
+      if (!safe) { keep.push(option); continue; }
+      if (settings.has(tunable) && settings.get(tunable) !== v) {
+        notes.push(`# REVIEW: ${key}=${v} also maps to ${tunable}. First value retained.`);
       } else {
-        outLine = outLine.replace(/io-pkt(?:-[a-z0-9-]+)?/gi, 'io-sock');
+        settings.set(tunable, v);
       }
     }
+    return keep.length === list.split(',').length ? full : keep.length ? ' -o ' + keep.join(',') : '';
+  });
+  return { cleaned, settings, notes, ignorePci };
+}
 
-    // Rule 3: Deprecated io-sock CLI options -> sysctl
-    if (/\bio-sock\b/i.test(trimmed) && !trimmed.startsWith('#')) {
-      for (const mapping of IOSOCK_SYSCTL_MAP) {
-        const match = trimmed.match(mapping.pattern);
-        if (match) {
-          const sysctlCmd = mapping.sysctl(match);
-          findings.push({
-            ...BUILDFILE_RULES.QNX8_IOSOCK_DEPRECATED_FLAG,
-            line: lineNo,
-            snippet: trimmed,
-            message: `Option "${mapping.flag}" on io-sock is deprecated in QNX 8.0. ${mapping.note}`,
-            remediation: `Remove "${match[0]}" from io-sock CLI and apply "${sysctlCmd}" after waitfor /dev/socket.`,
-          });
-          postIoSockSysctls.push(sysctlCmd);
-          outLine = outLine
-            .replace(new RegExp(`[,]?${mapping.pattern.source}`, 'i'), '')
-            .replace(/-o\s*(?:,|\s|$)/g, ' ')
-            .replace(/\s{2,}/g, ' ')
-            .trimEnd();
+export function analyzeBuildfile(source, filename = 'system.build') {
+  const buffer = textBuffer(source);
+  const rows = parseBuildfile(buffer.lines);
+  const active = rows.filter(r => r.text && r.section !== 'inline');
+  const scripts = active.filter(r => r.script);
+  const files = new Set(active.filter(r => r.section === 'files').map(r => r.text));
+  const kernel = active.find(r => /\bprocnto(?:-smp)?(?:-instr)?\b/.test(r.text));
+  const kernelBinary = kernel?.text.match(/\bprocnto(?:-smp)?(?:-instr)?\b/)?.[0] ?? null;
+  const metadata = {
+    filename, lineCount: rows.length,
+    architecture: active.find(r => /^\[\s*virtual\s*=/.test(r.text))?.text.match(/\[\s*virtual\s*=\s*([^\],]+)/)?.[1]?.trim() ?? 'unknown',
+    kernelBinary, isInstrumentedKernel: /-instr$/.test(kernelBinary ?? ''),
+    hasAutoso: active.some(r => /\[autoso(?:=(?:a(?:dd)?|l(?:ist)?))?\]/.test(r.text)),
+    hasSecpolBinary: active.some(r => /\bsecpol\.bin\b/.test(r.text)),
+    hasSlogger2: scripts.some(r => r.program === 'slogger2'),
+    hasWaitforSlog: scripts.some(r => /^waitfor\s+\/dev\/slog(?:\s|$)/.test(r.command)),
+    hasWaitforSocket: scripts.some(r => /^waitfor\s+\/dev\/socket(?:\s|$)/.test(r.command)),
+    networkStack: scripts.some(r => r.stack && r.program !== 'io-sock') ? 'io-pkt (REMOVED)' :
+      scripts.some(r => r.stack) ? 'io-sock' : 'none',
+    services: scripts.filter(r => /^[\w/-]/.test(r.program) && !/^(?:display_msg|reopen|procmgr_symlink|waitfor|sysctl|ifconfig|route)$/.test(r.program))
+      .map(r => ({ line: r.line, command: r.text })),
+    sharedLibsCount: [...files].filter(t => /\.so(?:\.\d+)*\b/.test(t)).length,
+  };
+  const findings = [];
+  function flag(row, id, message, remediation, fixable = false) {
+    findings.push({ ...BUILDFILE_RULES[id], line: row.line, snippet: row.text, message, remediation, fixable });
+  }
+  const output = [], assets = new Set(), inline = [];
+  const unclosed = rows.at(-1)?.section !== 'files';
+  if (unclosed) {
+    const start = rows.findLast(row => /=\s*\{$/.test(row.text)) ?? rows.at(-1);
+    flag(start, 'QNX8_UNCLOSED_SECTION', 'A bootstrap, script or inline file appears unfinished.',
+      'Close or review the section before applying a patch. Automatic edits are disabled for this input.');
+  }
+  const replacements = new Map();
+  const skip = new Set();
+  const tuned = new Map();
+  let configNumber = 0;
+  const recognizedDrivers = { e1000: 'em', em: 'em', virtio: 'vtnet_pci', vtnet: 'vtnet_pci' };
+  for (const row of scripts.filter(r => r.stack && r.program === 'io-sock')) {
+    tuned.set(row, tune(row.command, (...args) => flag(row, 'QNX8_IOSOCK_DEPRECATED_FLAG', ...args)));
+  }
+  for (const row of scripts.filter(r => r.stack && r.program !== 'io-sock')) {
+    const match = row.command.match(/^io-pkt(?:-[\w-]+)?(?:\s+-d\s*(?:devnp-)?(\w+)(?:\.so)?)?(?:\s+-ptcpip)?\s*(&)?$/);
+    const driver = match && Object.hasOwn(recognizedDrivers, match[1]) ? recognizedDrivers[match[1]] : '';
+    const safe = !!match && (!match[1] || !!driver);
+    flag(row, 'QNX8_IOPKT_REMOVED', 'QNX OS 8.0 uses io-sock. The BSP must supply a compatible driver.',
+      safe ? 'Migrate this PCI example to io-sock -m pci and verify the driver and PCI service on the target.' :
+        'Map this driver and its options to an io-sock driver manually before replacing the legacy launch.', safe);
+    if (!safe) continue;
+    const launch = `io-sock -m pci${driver ? ' -d ' + driver : ''}${match[2] ? ' &' : ''}`;
+    // The ADAS training file contains adjacent examples of both stacks. Start only one.
+    const adjacent = rows[row.line];
+    if (tuned.has(adjacent) && row.text === row.command && adjacent.text === adjacent.command &&
+        tuned.get(adjacent).cleaned === launch.replace(' -m pci', '') && !tuned.get(adjacent).ignorePci) {
+      skip.add(row);
+    } else replacements.set(row, launch);
+  }
+
+  const barrier = (row, device, seconds, rule) => {
+    const path = '/dev/' + device;
+    const wait = new RegExp('^waitfor\\s+' + path + '(?:\\s|$)');
+    // A wait after a consumer, or before its producer, cannot protect that consumer.
+    let first;
+    for (let i = row.line; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r.text || /^(display_msg|reopen|procmgr_symlink)\b/.test(r.program)) continue;
+      if (wait.test(r.command) || device === 'slog' || /^(if_up|ifconfig|dhcpcd|dhclient|route|sysctl|io-sock)$/.test(r.program) || !r.script) {
+        first = r;
+        break;
+      }
+    }
+    if (first && wait.test(first.command)) return;
+    const where = first?.script ? first : row;
+    if (first?.script || device === 'slog') {
+      flag(where, rule, `No ${path} barrier between ${row.program} and the next consumer.`,
+        `Insert waitfor ${path} ${seconds} after launch. Check device and interface readiness separately.`, true);
+    }
+    output.push(`${row.indent}waitfor ${path} ${seconds}`);
+    // Only infer the interface from an explicit ifconfig in this script.
+    const iface = device === 'socket' && first?.script && first.command.match(/^ifconfig\s+((?:em|igb|vtnet)\d+)\s/);
+    if (iface) {
+      output.push(`${first.indent}if_up -p ${iface[1]}`);
+      assets.add('if_up');
+    }
+  };
+  for (const row of rows) {
+    const { raw, text, command, program, tail, script, indent, section } = row;
+    if (!text || section === 'inline') { output.push(raw); continue; }
+    let code = row.code;
+    if (archToken.test(text)) {
+      const to = text.match(archToken)[2].toLowerCase() === 'x86' ? 'x86_64' : 'aarch64le';
+      flag(row, 'QNX8_ARCH_32BIT', 'QNX OS 8.0 targets are 64-bit.', `Select ${to} and rebuild the BSP, libraries and applications with the matching SDP 8.0 variant.`, true);
+      code = code.replace(archToken, '$1' + to);
+      output.push(`${indent}# QNXScope: verify the ${to} BSP and rebuild 64-bit binaries with qcc -Vgcc_nto${to}.`);
+    }
+    if (/\b(?:sched_aps|module=aps)\b/.test(text) || (script && program === 'aps')) {
+      flag(row, 'QNX8_APS_DISCONTINUED', 'Adaptive partitioning was discontinued in QNX SDP 8.0.',
+        'Remove APS setup after redesigning priorities, load limits and isolation. Compare workloads in the host simulator.');
+    }
+    if (skip.has(row)) {
+      if (tail) output.push(indent + tail.trim());
+      continue;
+    }
+    if (section === 'files' && libcLink.test(text)) {
+      flag(row, 'QNX8_RUNTIME_LINKER', 'The libc alias does not supply the QNX 8.0 runtime linker.',
+        'Install ldqnx-64.so.2 in /usr/lib. Review the image mount point and boot paths.', true);
+      code = indent + '/usr/lib/ldqnx-64.so.2=ldqnx-64.so.2';
+    }
+    if (section === 'files' && /\bio-pkt(?:-[\w-]+)?\b/i.test(text)) {
+      const simple = /^io-pkt(?:-[\w-]+)?$/i.test(text);
+      flag(row, 'QNX8_IOPKT_REMOVED', 'The legacy networking executable is unavailable in SDP 8.0.',
+        'Package io-sock with the necessary bus and driver modules.', simple);
+      if (simple) {
+        if (files.has('io-sock')) { if (tail) output.push(indent + tail.trim()); continue; }
+        code = code.replace(stackToken, 'io-sock');
+        files.add('io-sock');
+      }
+    }
+    if (section === 'files' && /\blibsocket\.a\b/.test(text)) {
+      const simple = text === 'libsocket.a';
+      flag(row, 'QNX8_LIBSOCKET_STATIC', 'The io-sock stack supplies a shared socket library.',
+        'Use libsocket.so in the IFS and link dynamically with -lsocket.', simple);
+      if (simple) {
+        if (files.has('libsocket.so')) { if (tail) output.push(indent + tail.trim()); continue; }
+        code = indent + 'libsocket.so';
+        files.add('libsocket.so');
+      }
+    }
+    if (script && program === 'secpolgenerate') {
+      flag(row, 'QNX8_SECPOLGENERATE_IN_BOOT', 'Review policy generation in the target startup path.',
+        'For production, compile the reviewed policy offline and plan secpolpush and type transitions. Keep generation in a training image only.');
+    }
+    if (script && program === 'tracelogger' && !metadata.isInstrumentedKernel) {
+      flag(row, 'QNX8_INSTRUMENTED_KERNEL_TRACE', 'The bootfile has no instrumented kernel entry for this trace session.',
+        'Select procnto-smp-instr for a tracing build and check tracing permissions.');
+    }
+    if (script && serviceToken.test(program) && !/\bon\s+.*?-T\s*\w+/.test(text)) {
+      flag(row, 'QNX8_UNCONFINED_ROOT_DAEMON', `No explicit security type is visible for ${program}.`,
+        'Review inherited credentials and apply a policy-specific on -T transition where appropriate.');
+    }
+    let stack = replacements.get(row);
+    if (tuned.has(row)) {
+      const { cleaned, settings, notes, ignorePci } = tuned.get(row);
+      stack = cleaned;
+      if (!pciModule.test(stack) && !ignorePci && pciDriver.test(stack)) {
+        flag(row, 'QNX8_IOSOCK_MISSING_BUS_MODULE', 'A PCI driver is selected without its bus module.',
+          'Load -m pci and include mods-pci.so for this driver.', true);
+        stack = stack.replace(/^io-sock/, 'io-sock -m pci');
+      }
+      if (settings.size) {
+        let name;
+        do { name = `qnxscope-io-sock${++configNumber > 1 ? '-' + configNumber : ''}.cfg`; }
+        while (buffer.source.includes(name));
+        stack = stack.replace(/^io-sock(?:\s+-m\s+pci\b)?/, `$& -o config=/proc/boot/${name}`);
+        inline.push('', `${name} = {`, ...notes);
+        for (const [key, value] of settings) {
+          inline.push(`# Mapping only: sysctl -w ${key}=${value} (use startup config)`, `${key}="${value}"`);
+        }
+        inline.push('}');
+      }
+    }
+    if (stack) {
+      code = code.slice(0, code.length - command.length) + stack;
+      if (pciModule.test(stack) && (stack !== command || replacements.has(row))) {
+        assets.add('io-sock');
+        assets.add('mods-pci.so');
+        for (const driver of stack.matchAll(/-d\s+(?:devs-)?(em|vtnet_pci|ix|re|rt)(?:\.so)?(?=\s|$)/g)) {
+          assets.add(`devs-${driver[1]}.so`);
         }
       }
-
-      // Rule 4: Missing explicit bus module (-m pci / usb / fdt)
-      if (inScriptPass2 && !/-m\s+(pci|usb|fdt|phy|mods-)/i.test(outLine)) {
-        findings.push({
-          ...BUILDFILE_RULES.QNX8_IOSOCK_MISSING_BUS_MODULE,
-          line: lineNo,
-          snippet: trimmed,
-          message: 'io-sock launched without explicit bus module (-m pci / -m usb / -m fdt). QNX 8.0 omits bus discovery by default.',
-          remediation: 'Add "-m pci" (and include mods-pci.so in the IFS) or the matching bus module for your target SoC.',
-        });
-        outLine = outLine.replace(/\bio-sock\b/i, 'io-sock -m pci');
-      }
     }
-
-    // Rule 5: Static libsocket.a
-    if (/\blibsocket\.a\b/i.test(trimmed) && !trimmed.startsWith('#')) {
-      findings.push({
-        ...BUILDFILE_RULES.QNX8_LIBSOCKET_STATIC,
-        line: lineNo,
-        snippet: trimmed,
-        message: 'Static libsocket.a is not shipped with QNX 8.0 io-sock.',
-        remediation: 'Replace with shared libsocket.so (or enable [autoso] so mkifs resolves it automatically).',
-      });
-      outLine = outLine.replace(/libsocket\.a/gi, 'libsocket.so');
-    }
-
-    // Rule 6: secpolgenerate in boot script
-    if (/\bsecpolgenerate\b/i.test(trimmed) && !trimmed.startsWith('#')) {
-      findings.push({
-        ...BUILDFILE_RULES.QNX8_SECPOLGENERATE_IN_BOOT,
-        line: lineNo,
-        snippet: trimmed,
-        message: 'Running secpolgenerate during target boot exposes an unhardened startup window and adds boot latency.',
-        remediation: 'Compile policy offline on the host via "secpolcompile -o secpol.bin policy.secpol" and bundle /proc/boot/secpol.bin in the IFS.',
-      });
-      const indent = raw.match(/^\s*/)[0];
-      outLine = `${indent}# Migrated: pre-compile policy on host with "secpolcompile -o secpol.bin policy.secpol"`;
-    }
-
-    // Rule 7: Unconfined root service (uid=0 without secpol type transition)
-    if (
-      inScriptPass2 &&
-      !trimmed.startsWith('#') &&
-      /(?:^|\s)(?:devc-|io-sock|sensor_|adas_|pump_|gateway_|telemetry_)/i.test(trimmed) &&
-      !/on\s+.*-T\s+[a-z0-9_]+/i.test(trimmed) &&
-      !/secpol/i.test(trimmed)
-    ) {
-      const cmdName = trimmed.split(/\s+/)[0];
-      if (!metadata.hasSecpolBinary || !/-T\s+/.test(trimmed)) {
-        findings.push({
-          ...BUILDFILE_RULES.QNX8_UNCONFINED_ROOT_DAEMON,
-          line: lineNo,
-          snippet: trimmed,
-          message: `Service "${cmdName}" starts in the boot script without a QNX secpol type transition (on -T <type>_t).`,
-          remediation: `Confine with "on -T ${cmdName.replace(/[^a-z0-9]/gi, '_')}_t -u 100:100 ${trimmed}" and bind least-privilege abilities in policy.secpol.`,
-        });
-      }
-    }
-
-    migratedLines.push(outLine);
-
-    // Inject missing waitfor /dev/slog right after slogger2
-    if (inScriptPass2 && lineNo === sloggerLine && !metadata.hasWaitforSlog && !insertedWaitforSlog) {
-      const indent = raw.match(/^\s*/)[0];
-      migratedLines.push(`${indent}waitfor /dev/slog 4`);
-      insertedWaitforSlog = true;
-    }
-
-    // Inject missing waitfor /dev/socket + sysctls right after io-sock
-    if (inScriptPass2 && lineNo === ioSockLine && (!metadata.hasWaitforSocket || postIoSockSysctls.length > 0) && !insertedWaitforSocket) {
-      const indent = raw.match(/^\s*/)[0];
-      if (!metadata.hasWaitforSocket) {
-        migratedLines.push(`${indent}waitfor /dev/socket 5`);
-      }
-      for (const sc of postIoSockSysctls) {
-        migratedLines.push(`${indent}${sc}`);
-      }
-      insertedWaitforSocket = true;
-    }
-
-    // Add mods-pci.so asset near io-sock binary listing outside script
-    if (!inScriptPass2 && /\bio-sock\b/.test(outLine) && !hasModsPciFile && !addedModsPciAsset) {
-      migratedLines.push('mods-pci.so');
-      addedModsPciAsset = true;
-    }
+    output.push(code + tail);
+    if (script && program === 'slogger2') barrier(row, 'slog', 4, 'QNX8_BOOT_RACE_SLOG');
+    if (stack && !/\bprefix=/.test(stack)) barrier(row, 'socket', 5, 'QNX8_BOOT_RACE_SOCKET');
   }
-
-  // Whole-file structural rules
-  if (sloggerLine !== -1 && !metadata.hasWaitforSlog && firstServiceAfterSlogger !== -1) {
-    findings.push({
-      ...BUILDFILE_RULES.QNX8_BOOT_RACE_SLOG,
-      line: firstServiceAfterSlogger,
-      snippet: lines[firstServiceAfterSlogger - 1].trim(),
-      message: 'slogger2 is started without a subsequent "waitfor /dev/slog" barrier; early slog2f() calls can drop boot diagnostics.',
-      remediation: 'Insert "waitfor /dev/slog 4" immediately after starting slogger2.',
-    });
-  }
-
-  if (ioSockLine !== -1 && netConfigLine !== -1 && !metadata.hasWaitforSocket) {
-    findings.push({
-      ...BUILDFILE_RULES.QNX8_BOOT_RACE_SOCKET,
-      line: netConfigLine,
-      snippet: lines[netConfigLine - 1].trim(),
-      message: 'Network configuration runs without "waitfor /dev/socket", causing intermittent boot failures when io-sock initializes asynchronously.',
-      remediation: 'Insert "waitfor /dev/socket 5" before ifconfig, sysctl, or dhcpcd.',
-    });
-  }
-
-  if (traceloggerLine !== -1 && !metadata.isInstrumentedKernel) {
-    findings.push({
-      ...BUILDFILE_RULES.QNX8_INSTRUMENTED_KERNEL_TRACE,
-      line: traceloggerLine,
-      snippet: lines[traceloggerLine - 1].trim(),
-      message: `tracelogger is invoked at line ${traceloggerLine}, but the bootfile specifies "${metadata.kernelBinary || 'standard procnto'}" instead of procnto-smp-instr.`,
-      remediation: 'Switch the kernel entry to procnto-smp-instr for SAT profiling builds.',
-    });
-  }
-
+  for (const file of assets) if (!files.has(file)) output.push(file);
+  output.push(...inline);
   if (!metadata.hasAutoso && metadata.sharedLibsCount >= 3) {
-    findings.push({
-      ...BUILDFILE_RULES.QNX8_MISSING_AUTOSO,
-      line: Math.max(1, scriptStartLine > 0 ? scriptStartLine : 1),
-      snippet: `${metadata.sharedLibsCount} manually listed shared libraries`,
-      message: `Found ${metadata.sharedLibsCount} manually enumerated .so entries without [autoso]. Manual lists drift across QNX 8.0 updates.`,
-      remediation: 'Use [autoso] in the file section so mkifs automatically resolves ELF NEEDED dependencies.',
-    });
+    flag(scripts[0] ?? active[0], 'QNX8_MISSING_AUTOSO', 'This buildfile lists multiple shared libraries manually.',
+      'Consider [autoso=list] for a dependency inventory or [autoso=add] to include ELF dependencies.');
   }
 
   // Sort findings by severity then line number
@@ -503,8 +377,9 @@ export function analyzeBuildfile(source, filename = 'system.build') {
   );
   const readinessScore = Math.max(0, Math.min(100, 100 - penalty));
 
-  const migratedSource = migratedLines.join('\n');
-  const diff = buildUnifiedDiff(normalized, migratedSource, filename);
+  if (unclosed) for (const f of findings) f.fixable = false;
+  const migratedSource = unclosed ? buffer.source : buffer.render(output);
+  const diff = buildUnifiedDiff(buffer.source, migratedSource, filename);
 
   return {
     metadata,

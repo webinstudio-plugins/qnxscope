@@ -1,9 +1,18 @@
 {
   "name": "qnxscope",
-  "version": "1.0.0",
-  "description": "Host-side static analyzer, 7.1-to-8.0 migrator, secpol auditor, and RTOS tracelogger profiler for QNX OS 8.0.",
+  "version": "2.0.0",
+  "description": "QNX OS 8.0 host tools for migration, policy checks, trace analysis, scheduling experiments and CI reporting.",
   "type": "module",
+  "imports": {
+    "#sample-files": {
+      "browser": "./src/sample-files.js",
+      "default": "./bin/sample-files.mjs"
+    }
+  },
   "license": "MIT",
+  "allowScripts": {
+    "esbuild": false
+  },
   "bin": {
     "qnxscope": "./bin/qnxscope.mjs"
   },
@@ -12,7 +21,8 @@
     "build": "vite build --configLoader native",
     "preview": "vite preview --configLoader native --host 127.0.0.1 --port 4173",
     "test": "node --test tests/qnxscope.test.mjs",
-    "cli": "node bin/qnxscope.mjs"
+    "cli": "node bin/qnxscope.mjs",
+    "docs:codelab": "node scripts/codelab.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",
@@ -20,10 +30,17 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "ajv": "^8.20.0",
+    "ajv-draft-04": "^1.0.0",
+    "ajv-formats": "^3.0.1",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",
+    "saxes": "^6.0.0",
     "tailwindcss": "^3.4.17",
-    "vite": "^6.0.7"
+    "vite": "^6.0.7",
+    "yaml": "^2.9.1"
   }
 }

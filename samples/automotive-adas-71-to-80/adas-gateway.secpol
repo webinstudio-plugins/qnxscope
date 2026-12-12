@@ -2,8 +2,8 @@
 type adas_can_t;
 type telemetry_t;
 
-allow adas_can_t self:ability pathspace interrupt interruptevent;
-allow adas_can_t self:ability setuid mem_phys;
+allow adas_can_t self:ability { pathspace interrupt interruptevent };
+allow adas_can_t self:ability { setuid mem_phys };
 allow_attach adas_can_t /dev/*;
 
 allow telemetry_t self:ability *;

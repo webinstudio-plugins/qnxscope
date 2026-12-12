@@ -1,0 +1,57 @@
+name: QNXScope 8.0 host audit
+description: Check QNX migration, security policy, trace and porting inputs with a deterministic release gate.
+branding:
+  icon: activity
+  color: blue
+inputs:
+  target:
+    description: File or directory within the checkout
+    default: '.'
+  fail-on-critical:
+    description: Fail after reporting when critical findings exist
+    default: 'true'
+  upload-sarif:
+    description: Publish to GitHub Code Scanning (requires security-events write)
+    default: 'false'
+outputs:
+  sarif:
+    description: SARIF 2.1.0 file path
+    value: ${{ steps.audit.outputs.sarif }}
+  junit:
+    description: JUnit XML file path
+    value: ${{ steps.audit.outputs.junit }}
+  markdown:
+    description: Markdown job summary file path
+    value: ${{ steps.audit.outputs.markdown }}
+  exit-code:
+    description: Gate status before fail-on-critical is applied
+    value: ${{ steps.audit.outputs.exit-code }}
+  score:
+    description: Mean file readiness score out of 100
+    value: ${{ steps.audit.outputs.score }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+        package-manager-cache: false
+    - name: Analyze the checkout
+      id: audit
+      shell: bash
+      env:
+        QNXSCOPE_TARGET: ${{ inputs.target }}
+        CUDA_VISIBLE_DEVICES: ''
+      run: node "$GITHUB_ACTION_PATH/bin/ci.mjs"
+    - name: Upload annotations
+      if: inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.audit.outputs.sarif }}
+        category: qnxscope
+    - name: Enforce the critical gate
+      if: inputs.fail-on-critical == 'true' && steps.audit.outputs.exit-code == '2'
+      shell: bash
+      run: |
+        echo "::error::QNXScope found critical issues. See the job summary."
+        exit 2

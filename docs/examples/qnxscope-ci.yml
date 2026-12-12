@@ -1,0 +1,10 @@
+name: QNXScope
+on: [push, pull_request]
+permissions: { contents: read, security-events: write, actions: read }
+jobs:
+  qnx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./
+        with: { target: samples/qnx8-sensor-resmgr, fail-on-critical: 'true', upload-sarif: 'true' }

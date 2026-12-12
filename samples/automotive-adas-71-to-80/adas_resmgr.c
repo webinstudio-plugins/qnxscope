@@ -13,7 +13,7 @@
 static pthread_mutex_t can_bus_mtx;
 
 int configure_nic_and_loop(int chid) {
-    struct ifreq ifr;
+    struct ifreq ifr = {0};
     pthread_mutex_init(&can_bus_mtx, NULL);
 
     procmgr_ability(0,
@@ -24,5 +24,7 @@ int configure_nic_and_loop(int chid) {
     slogf(_SLOG_SETCODE(1, 0), _SLOG_INFO, "ADAS gateway listening on %s", ifr.ifr_name);
 
     int rcvid = MsgReceive(chid, &ifr, sizeof(ifr), NULL);
-    return rcvid;
+    if (rcvid == -1) return -1;
+    if (rcvid == 0) return 0;  /* pulse */
+    return MsgReply(rcvid, 0, NULL, 0);
 }

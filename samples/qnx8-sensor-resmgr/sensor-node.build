@@ -5,19 +5,25 @@
 
 [+script] .script = {
     display_msg "Booting QNXScope Reference Sensor Node (QNX OS 8.0 aarch64le)"
-    slogger2 -b 128
+    slogger2
     waitfor /dev/slog 4
-    on -T io_sock_t -u 120:120 io-sock -m pci -d vtnet
+    on -T io_sock_t -u 120:120 io-sock -m pci -o config=/proc/boot/stack.cfg -d vtnet_pci
     waitfor /dev/socket 5
-    sysctl -w qnx.priority=24
-    sysctl -w net.isr.maxthreads=2
+    if_up -p vtnet0
     ifconfig vtnet0 10.0.2.15/24 up
     on -T sensor_resmgr_t -u 100:100 qnx8_sensor_resmgr &
 }
 
-[autoso]
+[autoso=add]
+stack.cfg = {
+qnx.priority="24"
+net.isr.maxthreads="2"
+}
 [uid=0 gid=0 perms=0444] /proc/boot/secpol.bin=secpol.bin
 mods-pci.so
+devs-vtnet_pci.so
+on
+if_up
 slogger2
 io-sock
 sysctl

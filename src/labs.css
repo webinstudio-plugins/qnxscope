@@ -1,0 +1,191 @@
+/* Interactive exercises */
+.lab-progress {display:grid;gap:7px;min-width:215px;font-size:12px;color:var(--sub)}
+.lab-progress span,.lab-nav,.lab-nav button,.lab-intro,.lab-intro .eyebrow,.lab-buttons,.reset-editor,.lab-checks li,.success-msg,.scenario-controls,.toggle-set,.toggle,.scenario-controls .switches button,.values,.scrub,.allocation-name,.bankruptcy,.form-warning {display:flex;align-items:center}
+.lab-progress span,.lab-intro,.scenario-controls,.allocation-name,.bankruptcy {justify-content:space-between}
+.lab-progress b {color:var(--accent);font-size:14px}
+.lab-progress progress {border:0;height:7px;width:100%;border-radius:6px;background:#dbe3f0;overflow:hidden}
+.lab-progress progress::-webkit-progress-bar {background:#dbe3f0}
+.lab-progress progress::-webkit-progress-value {background:var(--accent);border-radius:6px}
+.lab-nav {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:9px}
+.lab-nav button {gap:11px;font-size:13px;font-weight:620;border-radius:9px;height:54px;padding:8px 14px;color:var(--sub)}
+.lab-nav button:hover {border-color:#8fb2f8}
+.lab-nav button b {display:grid;place-items:center;font:600 11.5px var(--mono);width:26px;height:26px;border-radius:50%;background:var(--rail);flex-shrink:0}
+.lab-nav button[aria-current] {color:var(--accent);background:#eaf1ff;border-color:#81a9ff}
+.lab-nav button[aria-current] b {background:var(--accent);color:white}
+.lab-nav button[data-done=true] b {background:#07845e;color:white}
+.lab-intro {gap:18px;padding-block:2px}
+.lab-intro .eyebrow {font-size:11px;color:var(--accent);gap:5px}
+.lab-intro .eyebrow svg {margin-left:10px}
+.lab-intro h2 {font-size:22px;margin:5px 0;letter-spacing:-.035em}
+.lab-intro p {font-size:13.5px;color:var(--sub);max-width:124ch}
+.lab-intro button {flex-shrink:0}
+.lab-grid,.sim-grid {display:grid;gap:16px;grid-template-columns:minmax(0,1.34fr) minmax(0,1fr)}
+.lab-work {min-width:0;display:flex;flex-direction:column;gap:12px}
+.lab-work .editor {flex:1;display:flex;flex-direction:column;border-color:#132340}
+.lab-work .editor:focus-within {box-shadow:0 0 0 2px #6789ed}
+.lab-work .editor .panel-head {background:#172943;border-color:#2f455d;color:white}
+.lab-work .panel-head h2>svg {color:#6de4d2}
+.lab-work .panel-head small,.reset-editor {color:#c0d3ec}
+.lab-work .editing {min-height:290px;height:clamp(310px,36vh,435px);flex:1 0 auto}
+.lab-work textarea {color:#e7effb;background:#101f36;caret-color:#6de4d2;scrollbar-color:#3b506c #101f36}
+.lab-work .gutter {background:#101f36;border-color:#223955;color:#8ea8c4}
+.reset-editor {gap:6px;background:none;border:0;border-left:1px solid #43536c;border-radius:0;padding-left:14px;font-size:12px}
+.lab-buttons {gap:8px;flex-wrap:wrap}
+.lab-buttons>.btn:last-child {margin-left:auto}
+.lab-buttons button[aria-pressed=true] {background:#e8f1ff;color:var(--accent);border-color:#94b6fa}
+.lab-checks .panel-head {min-height:50px}
+.lab-checks .panel-head h2 {margin-right:auto}
+.check-status {font:550 11px var(--mono);padding:4px 8px;border-radius:5px;color:var(--sub);background:#edf2f7;white-space:nowrap}
+.check-status.ok {color:var(--pass);background:#e2f8ee}
+.check-status.review {color:var(--warn);background:#fff3df}
+.lab-checks .diff {max-height:clamp(310px,41vh,490px);border-radius:0 0 11px 11px}
+.check-content {padding:6px 18px 16px}
+.check-content ul {margin:0 0 12px;padding:0;list-style:none}
+.check-content li {gap:10px;font-size:13px;font-weight:505;padding:11px 0;border-bottom:1px solid #e6ebf2;overflow-wrap:anywhere}
+.check-content li svg {color:#758398}
+li.failed svg {color:#d43842}
+li.ok svg,.success-msg {color:var(--pass)}
+.check-content p {font-size:13px;color:var(--sub);line-height:1.6}
+.lab-evidence {background:#edf3fc;padding:10px 12px;font:500 11.5px/1.6 var(--mono);border-radius:6px;color:#184683;margin:0 0 10px}
+.check-content .actions {margin-top:12px}
+.success-msg {gap:7px;font-size:13px;font-weight:600}
+
+/* Scheduler controls and playback */
+.scenario-controls {padding:4px 16px 4px 4px;flex-wrap:wrap;gap:4px}
+.scenario-controls .switches button {gap:7px;padding-block:8px}
+.toggle-set {gap:20px;flex-wrap:wrap}
+.toggle {background:none;padding:5px 0;border:0;gap:8px;font-weight:580;font-size:12px}
+.toggle i {width:31px;height:18px;border-radius:16px;background:#6a7b91;position:relative}
+.toggle i::before {position:absolute;content:"";background:white;left:3px;top:3px;width:12px;height:12px;border-radius:100%}
+.toggle[aria-checked=true] i {background:var(--accent)}
+.toggle[aria-checked=true] i::before {left:16px}
+.comparison {display:grid;grid-template-columns:1.15fr repeat(4,1fr)}
+.comparison>div {padding:13px 20px;display:flex;flex-direction:column;justify-content:center;gap:3px;border-left:1px solid var(--line)}
+.comparison>div:first-child {border:0}
+.comparison>div>span {font-size:12px;color:var(--sub);font-weight:540}
+.comparison>div>.eyebrow {font-size:10.5px;color:var(--accent);font-weight:640}
+.comparison strong {font-size:16px;letter-spacing:-.03em}
+.comparison small {font-size:11px}
+.comparison .values {gap:10px;font:500 18px/1.5 var(--mono);letter-spacing:-.05em}
+.values s {text-decoration:none;color:var(--sub)}
+.values span,.comparison strong span {color:#6a7e9b}
+.values b {font-size:24px;letter-spacing:-.055em;font-weight:620}
+.values b.improved {color:#007c57}
+.values b.worse {color:var(--critical)}
+.values small {letter-spacing:0}
+.sim-grid {grid-template-columns:minmax(0,1.58fr) minmax(438px,1fr)}
+.schedule {display:flex;flex-direction:column}
+.schedule .scope {flex:1;display:flex;flex-direction:column;padding-top:8px;padding-bottom:8px}
+.schedule .scope-row {flex:1;min-height:38px}
+.schedule .baseline-row {border:0;border-bottom:1px dashed #45617d;margin-bottom:6px}
+.schedule .lane {cursor:crosshair}
+.schedule .panel-head {min-height:51px;padding-block:6px}
+.schedule .switches {padding:0}
+.schedule .switches button {color:#c6d4e8;font:11px var(--mono);padding:5px 8px}
+.schedule .switches button[aria-pressed=true] {background:#294363;border-color:#557294;color:white}
+.schedule .scope-top,.schedule .scope-row,.scrub {display:grid;grid-template-columns:156px minmax(0,1fr)}
+.schedule .lane-name i {width:7px;height:7px;border-radius:2px;flex:none}
+.schedule .lane-name b {margin-left:auto}
+.schedule .cursor-line {stroke:#fff;stroke-opacity:.65}
+.scrub {padding-top:6px;height:32px}
+.scrub input {accent-color:#42e6c3;width:100%;margin:0;cursor:ew-resize;min-width:0}
+.scrub label {font-size:12px;color:#79eada}
+.playback {display:flex;align-items:center;gap:5px}
+.playback button {display:grid;place-items:center;background:#203855;border:1px solid #476281;border-radius:5px;color:#e7f5ff;width:26px;height:26px}
+.playback button:hover,.playback button:focus-visible {background:#335678;color:white}
+.playback label {white-space:nowrap}
+.schedule .slice-inspector {border-radius:0;min-height:42px}
+.schedule .slice-inspector b {text-transform:none}
+.schedule .legend {margin-top:auto;justify-content:space-between}
+.budget-inputs {padding:12px 18px}
+.allocation-head,.allocation {display:grid;grid-template-columns:minmax(0,1fr) repeat(3,65px);gap:12px;align-items:center}
+.allocation-head {font-size:11px;color:var(--sub);text-align:center}
+.allocation-head span:first-child {text-align:left}
+.allocation {padding:11px 0;border-bottom:1px solid #ebeff5}
+.allocation-name {font:500 12px var(--mono);letter-spacing:-.035em}
+.allocation-name small {text-align:right;margin-left:5px;font-size:11px}
+.allocation .budget-bar {height:6px;margin-top:7px;background:#e8edf6}
+.allocation input,.bankruptcy select {font:500 12px/1.4 var(--mono);min-width:0;padding:7px 4px 7px 9px;width:100%;border-radius:6px;border:1px solid #c9d4e3;background:#f8fafc}
+.allocation input:invalid {border-color:var(--critical)}
+.allocation input[readonly] {font:600 18px/1 var(--sans, sans-serif);color:var(--sub);padding-block:5px;text-align:center;background:#eef3f9}
+.bankruptcy {gap:12px;margin:12px 0 10px;font-size:12.5px;font-weight:580}
+.bankruptcy select {width:152px}
+.budget-inputs>small {display:block;font-size:11.5px}
+.snippets .file-toolbar {border-radius:10px 10px 0 0;gap:10px;padding:5px 16px;border-bottom:1px solid var(--line);background:white}
+.snippets h2 {margin-right:auto}
+.snippets .generated {padding:12px 18px;background:#fafcff;border-radius:0 0 11px 11px}
+.form-warning,.legacy-note {border-radius:7px;background:#fff2e3;color:#90400a;gap:8px;padding:10px 15px;font-size:13px}
+.form-empty {text-align:center;display:grid;place-content:center;justify-items:center;gap:10px}
+.model-doc p {padding:0 20px 15px;font-size:13px;color:var(--sub)}
+.model-doc a {color:var(--accent);text-decoration:underline}
+
+@media(max-width:1180px) {
+  .lab-grid {grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+  .lab-nav button {gap:7px;font-size:12px;padding:6px 10px}
+  .lab-buttons .btn {font-size:11px;padding-inline:8px}
+  .comparison>div {padding:12px 14px}
+  .comparison .values {gap:7px;font-size:15px}
+  .values b {font-size:21px}
+  .scenario-controls {padding:6px}
+  .toggle-set {gap:12px;padding:0 10px 5px}
+  .toggle {font-size:11px}
+  .scenario-controls .switches button {padding:6px 8px;font-size:11.5px}
+  .schedule .scope-top,.schedule .scope-row,.scrub {grid-template-columns:135px minmax(0,1fr)}
+  .schedule .legend {flex-wrap:wrap;gap:8px}
+}
+@media(max-width:1000px) {
+  .sim-grid,.lab-grid {grid-template-columns:minmax(0,1fr)}
+  .lab-nav {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .lab-nav button {height:44px}
+  .comparison {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .comparison>div:first-child {grid-column:1/-1;flex-direction:row;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+  .scenario-controls {justify-content:space-evenly}
+  .lab-intro {align-items:flex-start;flex-wrap:wrap;gap:9px}
+  .allocation-head,.allocation {grid-template-columns:minmax(0,1fr) repeat(3,19%)}
+}
+@media(max-width:580px) {
+  .scenario-controls .switches {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:3px;padding:2px}
+  .scenario-controls .switches button {justify-content:center;gap:4px;flex-direction:column;padding-inline:3px;font-size:11px}
+  .toggle-set {justify-content:center;gap:0 14px;padding-inline:5px}
+  .comparison {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .comparison>div {border-top:1px solid var(--line);padding:9px 12px}
+  .comparison>div:first-child {border:0}
+  .comparison>div:first-child small {display:none}
+  .comparison strong {font-size:13px}
+  .comparison .values {font-size:14px;gap:6px}
+  .values b {font-size:18px}
+  .schedule .scope-top,.schedule .scope-row,.scrub {grid-template-columns:112px minmax(0,1fr)}
+  .playback {gap:3px}
+  .playback button {width:24px}
+  .playback label {font-size:10px}
+  .schedule .switches {gap:1px;flex-wrap:nowrap}
+  .schedule .switches button {white-space:nowrap;padding:4px;font-size:10px}
+  .schedule .lane-name {font-size:9.5px;gap:3px}
+  .schedule .panel-head {padding-inline:12px}
+  .schedule .panel-head h2 {font-size:13px}
+  .schedule .legend {justify-content:flex-start}
+  .allocation-head,.allocation {grid-template-columns:minmax(0,1fr) repeat(3,49px);gap:6px}
+  .allocation input {padding-inline:4px}
+  .allocation-name {font-size:10.5px;flex-wrap:wrap}
+  .allocation-name small {font-size:10px;margin:0}
+  .budget-inputs {padding:12px}
+  .allocation-head {font-size:10px}
+  .allocation input::-webkit-inner-spin-button {appearance:none}
+  .snippets .file-toolbar {padding:12px}
+  .snippets .switches {padding:0;gap:0}
+  .snippets .switches button {padding:6px 7px;font-size:11px}
+  .lab-buttons {gap:6px}
+  .lab-buttons .btn {padding-inline:8px;font-size:11px}
+  .lab-buttons>.btn:last-child {margin-left:0}
+  .lab-work .panel-head .mono {display:none}
+  .lab-nav {gap:6px}
+  .lab-nav button {gap:4px;font-size:10.5px;padding:4px 1px;flex-direction:column;line-height:1.2;height:52px;justify-content:center}
+  .lab-nav button b {font-size:10px;width:20px;height:20px}
+  .lab-checks .panel-head {gap:7px;padding:9px 12px}
+  .lab-checks .panel-head h2 {font-size:13px;gap:6px}
+  .lab-checks .panel-head .btn {font-size:11px;padding:6px}
+  .lab-intro h2 {font-size:20px}
+  .lab-progress {width:100%;min-width:0}
+  .check-content {padding-inline:13px}
+  .lab-work .editing {height:310px}
+}

@@ -1,3 +1,4 @@
+import { textBuffer } from './diff.js';
 /**
  * QNX OS 7.1 -> 8.0 C/C++/CMake/common.mk Porting Scanner
  * + QNX SDP 8.0 Cross-Compile Toolchain & QEMU Launch Generator
@@ -9,9 +10,9 @@ export const PORT_RULES = [
     severity: 'critical',
     category: 'QNX 8.0 Kernel ABI',
     title: 'Raw "int" used for QNX receive ID instead of rcvid_t',
-    pattern: /\bint\s+(?:rcvid|rcvid_\w+)\b|int\s+\w+\s*=\s*MsgReceive(?:v|Pulse)?\s*\(/g,
+    pattern: /\bint\s+(?:rcvid(?:_(?!t\b)\w+)?\b|\w+\s*=\s*MsgReceive(?:v)?(?:_r)?\s*\()/g,
     message: 'QNX OS 8.0 standardizes message receive IDs to rcvid_t (64-bit safe) rather than int.',
-    remediation: 'Replace "int rcvid" with "rcvid_t rcvid" (and optionally guard cross-version builds with #ifndef __RCVID_T_SIZE / typedef int rcvid_t; / #endif).',
+    remediation: 'Use rcvid_t from <sys/neutrino.h>. Check every storage location, return value and caller for narrowing.',
   },
   {
     id: 'PORT_PROCMGR_INTERRUPTEVENT',
@@ -27,7 +28,7 @@ export const PORT_RULES = [
     severity: 'critical',
     category: 'io-sock Migration',
     title: 'Static libsocket.a linkage fails under QNX 8.0 io-sock',
-    pattern: /\blibsocket\.a\b|-Wl,-Bstatic[^\n]*-lsocket/g,
+    pattern: /\blibsocket\.a\b|-Wl,-Bstatic(?:(?!-Bdynamic)[^\n])*-lsocket\b/g,
     message: 'QNX 8.0 io-sock only ships shared libsocket.so.',
     remediation: 'Link dynamically with -lsocket (CMake: target_link_libraries(<target> PRIVATE socket)).',
   },
@@ -53,71 +54,161 @@ export const PORT_RULES = [
     id: 'PORT_MUTEX_NO_PRIO_INHERIT',
     severity: 'medium',
     category: 'RTOS Determinism',
-    title: 'pthread_mutex_init() called with NULL attributes (no explicit priority inheritance)',
-    pattern: /\bpthread_mutex_init\s*\([^,]+,\s*NULL\s*\)/g,
-    message: 'Default mutex attributes leave real-time threads vulnerable to unbounded priority inversion when contended.',
+    title: 'Mutex attributes explicitly disable priority inheritance',
+    pattern: /\bpthread_mutexattr_setprotocol\s*\([^,]+,\s*PTHREAD_PRIO_NONE\s*\)/g,
+    message: 'QNX mutexes default to inheritance. Selecting PTHREAD_PRIO_NONE can delay a higher-priority waiter.',
     remediation: 'Use pthread_mutexattr_init(&attr) + pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT).',
   },
   {
     id: 'PORT_INTERRUPT_ATTACH_ISR',
-    severity: 'info',
+    severity: 'critical',
     category: 'Interrupt Safety',
-    title: 'Kernel-mode InterruptAttach() used; evaluate InterruptAttachEvent()',
+    title: 'InterruptAttach() was discontinued in QNX OS 8.0',
     pattern: /\bInterruptAttach\s*\(/g,
-    message: 'Kernel-mode ISRs execute with elevated impact on system-wide interrupt latency; QNX 8.0 best practice prefers InterruptAttachEvent() into an IST thread.',
-    remediation: 'Unless sub-10us hardware ack is strictly required, migrate to InterruptAttachEvent() paired with PROCMGR_AID_INTERRUPT.',
+    message: 'This call requires an interrupt service thread or event redesign. A token substitution cannot port the ISR.',
+    remediation: 'Review InterruptAttachThread() or InterruptAttachEvent(), interrupt masking and PROCMGR_AID_INTERRUPT.',
   },
 ];
 
-export function scanPortingSource(source, filename = 'main.c') {
-  const normalized = String(source || '').replace(/\r\n/g, '\n');
-  const lines = normalized.split('\n');
-  const findings = [];
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const lineNo = i + 1;
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
-
-    // Skip official QNX cross-version rcvid_t typedef guard
-    const isRcvidGuard = /\btypedef\s+int\s+rcvid_t\b/.test(trimmed);
-
-    for (const rule of PORT_RULES) {
-      if (isRcvidGuard && rule.id === 'PORT_RCVID_INT_TYPE') continue;
-      rule.pattern.lastIndex = 0;
-      if (rule.pattern.test(line)) {
-        findings.push({
-          id: rule.id,
-          severity: rule.severity,
-          category: rule.category,
-          title: rule.title,
-          line: lineNo,
-          snippet: trimmed,
-          message: rule.message,
-          remediation: rule.remediation,
-        });
+// Preserve offsets so replacements never touch a quoted example, comment or C++ raw string.
+export function maskC(source) {
+  let result = '';
+  const token = /\/[*/]|R"([^\s()\\]{0,16})\(|["']/g;
+  let start = 0, match;
+  while ((match = token.exec(source))) {
+    const from = match.index;
+    result += source.slice(start, from);
+    let end = token.lastIndex;
+    if (match[0] === '/*' || match[1] !== undefined) {
+      const close = match[0] === '/*' ? '*/' : ')' + match[1] + '"';
+      const at = source.indexOf(close, end);
+      end = at < 0 ? source.length : at + close.length;
+    } else {
+      const comment = match[0] === '//';
+      while (end < source.length) {
+        const ch = source[end++];
+        if (ch === '\\' && (!comment || source[end] === '\n')) end++;
+        else if (ch === '\n' || (!comment && ch === match[0])) break;
       }
+    }
+    result += source.slice(from, end).replace(/[^\n]/g, ' ');
+    start = token.lastIndex = end;
+  }
+  return result + source.slice(start);
+}
+const interfaceToken = /\b(?:ifreq|IFNAMSIZ|IF_NAMESIZE|IFF_\w+|SIOC[GS]IFFLAGS)\b/;
+const receiveType = /\bint(?=\s+(?:rcvid(?:_(?!t\b)\w+)?\b|\w+\s*=\s*MsgReceive(?:v)?(?:_r)?\s*\())/g;
+
+// Do not widen a sibling variable, an array or a boolean status comparison.
+// A complex/multiline declarator still receives a diagnostic for manual review.
+function isolatedReceive(code) {
+  const start = code.match(/^int\s+(\w+)\s*/);
+  if (!start) return false;
+  const rest = code.slice(start[0].length);
+  if (/^[;)]/.test(rest)) return true;
+  if (!rest.startsWith('=')) return false;
+  let depth = 0;
+  const directCall = /^=\s*MsgReceive(?:v)?(?:_r)?\s*\(/.test(rest);
+  for (let i = 1; i < rest.length; i++) {
+    const ch = rest[i];
+    if (ch === '(') depth++;
+    if (ch === ')') {
+      if (--depth < 0) return false;
+      if (depth === 0 && directCall) return /^\s*;/.test(rest.slice(i + 1));
+    }
+    if (!depth && ch === ';') return true;
+    if (!depth && ',{}[]'.includes(ch)) return false;
+  }
+  return false;
+}
+
+export function scanPortingSource(source, filename = 'main.c') {
+  const { lines, render } = textBuffer(source);
+  const make = /(?:^|[\\/])(?:makefile|CMakeLists\.txt)$|\.(?:mk|cmake)$/i.test(filename);
+  const code = make ? lines.map(l => l.replace(/#.*/, '')) : maskC(lines.join('\n')).split('\n');
+  const findings = [];
+  const fixed = [...lines];
+  let needsReceiveType = false, needsLogNote = false, macro = false;
+  const add = (rule, i, fixable = false, overrides = {}) => {
+    const { pattern, ...fields } = rule;
+    findings.push({ ...fields, line: i + 1, snippet: lines[i].trim(), fixable, ...overrides });
+  };
+
+  for (let i = 0; i < code.length; i++) {
+    const line = code[i];
+    const inMacro = macro || /^\s*#/.test(line);
+    macro = inMacro && /\\\s*$/.test(line);
+    const edits = [];
+    // Deliberate training annotations are review hints, never real build failures.
+    const note = !make && /^\s*\/\* Legacy (?:Makefile note|linker flag):/.test(lines[i]);
+    for (const rule of PORT_RULES) {
+      const build = ['PORT_STATIC_LIBSOCKET', 'PORT_LEGACY_IOSOCK_VPATH'].includes(rule.id);
+      if (make && !build) continue;
+      rule.pattern.lastIndex = 0;
+      if (note && build && rule.pattern.test(lines[i])) {
+        add(rule, i, false, { severity: 'info', title: 'Build note · ' + rule.title,
+          message: 'A legacy build flag is documented in a comment. Verify the actual build files.' });
+        continue;
+      }
+      rule.pattern.lastIndex = 0;
+      if (!rule.pattern.test(line)) continue;
+      let fixable = false;
+      if (!inMacro && !make && rule.id === 'PORT_RCVID_INT_TYPE') {
+        for (const hit of line.matchAll(receiveType)) {
+          const before = line.slice(0, hit.index);
+          const after = line.slice(hit.index);
+          if (/\b(?:long|short|unsigned|signed|typedef)\s*$/.test(before) || !isolatedReceive(after)) continue;
+          edits.push([hit.index, 3, 'rcvid_t']);
+          fixable = needsReceiveType = true;
+        }
+      } else if (!inMacro && !make && rule.id === 'PORT_PROCMGR_INTERRUPTEVENT') {
+        for (const hit of line.matchAll(/\bPROCMGR_AID_INTERRUPTEVENT\b/g)) {
+          edits.push([hit.index, hit[0].length, 'PROCMGR_AID_INTERRUPT']);
+          fixable = true;
+        }
+      } else if (rule.id === 'PORT_LEGACY_SLOGF' && !inMacro) {
+        needsLogNote = true;
+      } else if (rule.id === 'PORT_STATIC_LIBSOCKET' && make && !/\.cmake$|CMakeLists\.txt$/i.test(filename)) {
+        // Only isolated linker tokens in make variable assignments are unambiguous.
+        if (/^\s*(?:LIBS|LDLIBS|LDFLAGS)\s*[+:?]?=/.test(line)) {
+          for (const hit of line.matchAll(/(?:^|(?<=[=\s]))(?:libsocket\.a|-Wl,-Bstatic\s+-lsocket\s+-Wl,-Bdynamic)(?=\s|$)/g)) {
+            edits.push([hit.index, hit[0].length, '-lsocket']);
+            fixable = true;
+          }
+        }
+      }
+      add(rule, i, fixable);
+    }
+    for (const [at, length, value] of edits.sort((a, b) => b[0] - a[0])) {
+      fixed[i] = fixed[i].slice(0, at) + value + fixed[i].slice(at + length);
     }
   }
 
-  // Cross-line check: io-sock lean header check (references ifreq / IFNAMSIZ without <net/if.h>)
-  const usesIfreq = /\b(struct\s+ifreq|IFNAMSIZ|IFF_UP|SIOCGIFFLAGS)\b/.test(normalized);
-  const includesNetIf = /#include\s*<net\/if\.h>/.test(normalized);
-  if (usesIfreq && !includesNetIf) {
-    const refLine = lines.findIndex((l) => /\b(struct\s+ifreq|IFNAMSIZ|IFF_UP|SIOCGIFFLAGS)\b/.test(l)) + 1;
-    findings.push({
-      id: 'PORT_IOSOCK_LEAN_HEADERS',
-      severity: 'high',
-      category: 'io-sock Migration',
-      title: 'Missing explicit #include <net/if.h> under QNX 8.0 lean io-sock headers',
-      line: Math.max(1, refLine),
-      snippet: lines[Math.max(0, refLine - 1)].trim(),
-      message: 'QNX 8.0 io-sock headers no longer transitively include <net/if.h> via <sys/socket.h>.',
-      remediation: 'Add #include <sys/types.h> and #include <net/if.h> explicitly at the top of the file.',
-    });
+  const ref = make ? -1 : code.findIndex(l => interfaceToken.test(l));
+  const include = name => code.some(l => l.replace(/\s/g, '') === '#include<' + name + '>');
+  const headers = [];
+  if (ref >= 0 && !include('net/if.h')) {
+    add({
+      id: 'PORT_IOSOCK_LEAN_HEADERS', severity: 'high', category: 'io-sock Migration',
+      title: 'Include <net/if.h> explicitly for interface declarations',
+      message: 'io-sock headers include fewer prerequisites than their io-pkt counterparts.',
+      remediation: 'Include <sys/types.h> and <net/if.h> before using interface declarations.',
+    }, ref, true);
+    if (!include('sys/types.h')) headers.push('#include <sys/types.h>');
+    headers.push('#include <net/if.h>');
   }
-
+  if (needsReceiveType && !include('sys/neutrino.h')) headers.push('#include <sys/neutrino.h>');
+  if (needsLogNote && !lines.some(l => l.includes('QNXScope: register a slog2 buffer'))) {
+    headers.push('/* QNXScope: register a slog2 buffer before porting slogf to slog2f (<sys/slog2.h>). */');
+  }
+  if (headers.length) {
+    const firstInclude = code.findIndex(l => /^\s*#\s*include\b/.test(l));
+    let insertion = firstInclude >= 0 ? firstInclude : 0;
+    if (firstInclude >= 0) {
+      while (insertion < code.length && /^\s*#\s*include\b/.test(code[insertion])) insertion++;
+    }
+    fixed.splice(insertion, 0, ...headers);
+  }
   const sevOrder = { critical: 0, high: 1, medium: 2, info: 3 };
   findings.sort((a, b) => sevOrder[a.severity] - sevOrder[b.severity] || a.line - b.line);
 
@@ -131,6 +222,7 @@ export function scanPortingSource(source, filename = 'main.c') {
     filename,
     lineCount: lines.length,
     portScore,
+    fixedSource: render(fixed),
     grade: portScore >= 90 ? 'QNX8_CLEAN' : portScore >= 65 ? 'MINOR_PORT' : 'BREAKING_CHANGES',
     counts: {
       critical: findings.filter((f) => f.severity === 'critical').length,
@@ -144,9 +236,11 @@ export function scanPortingSource(source, filename = 'main.c') {
 }
 
 /**
- * Generate production-ready QNX SDP 8.0 CMake Toolchain & QEMU launch script.
+ * Generate example QNX SDP 8.0 CMake Toolchain & QEMU launch script.
  */
 export function generateToolchainBundle({ arch = 'aarch64le', projectName = 'qnx8_app', instrumented = true } = {}) {
+  if (!['aarch64le', 'x86_64'].includes(arch)) throw new Error('Use --arch aarch64le or x86_64.');
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(projectName)) throw new Error('Invalid project name.');
   const isArm = arch !== 'x86_64';
   const targetArch = isArm ? 'aarch64le' : 'x86_64';
   const qccVariant = isArm ? 'gcc_ntoaarch64le' : 'gcc_ntox86_64';
@@ -176,8 +270,9 @@ set(CMAKE_CXX_COMPILER "\${QNX_HOST}/usr/bin/q++")
 set(CMAKE_C_COMPILER_TARGET "${qccVariant}")
 set(CMAKE_CXX_COMPILER_TARGET "${qccVariant}")
 
-set(CMAKE_C_FLAGS_INIT "-V${qccVariant} -Wall -Wextra -D_QNX_SOURCE")
-set(CMAKE_CXX_FLAGS_INIT "-V${qccVariant} -Wall -Wextra -D_QNX_SOURCE")
+# CMake supplies -V from CMAKE_<LANG>_COMPILER_TARGET for QCC.
+set(CMAKE_C_FLAGS_INIT "-Wall -Wextra -D_QNX_SOURCE")
+set(CMAKE_CXX_FLAGS_INIT "-Wall -Wextra -D_QNX_SOURCE")
 
 set(CMAKE_FIND_ROOT_PATH "\${QNX_TARGET}/${targetArch}")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
@@ -199,7 +294,7 @@ qemu-system-aarch64 \\
   -m 2048 \\
   -nographic \\
   -kernel "\${IFS_IMAGE}" \\
-  -netdev user,id=net0,hostfwd=tcp::8022-:22 \\
+  -netdev user,id=net0,hostfwd=tcp:127.0.0.1:8022-:22 \\
   -device virtio-net-pci,netdev=net0
 `
     : `#!/usr/bin/env bash
@@ -213,16 +308,18 @@ qemu-system-x86_64 \\
   -m 2048 \\
   -nographic \\
   -kernel "\${IFS_IMAGE}" \\
-  -netdev user,id=net0,hostfwd=tcp::8022-:22 \\
+  -netdev user,id=net0,hostfwd=tcp:127.0.0.1:8022-:22 \\
   -device virtio-net-pci,netdev=net0
 `;
 
-  const mkifsSnippet = `# Build IFS & pre-compiled security policy for QNX OS 8.0 (${targetArch})
+  const mkifsSnippet = `# Example for a complete BSP with policy.secpol and a staged application.
+# Check file search paths and policy loading before assembling the IFS (${targetArch})
+mkdir -p build-${targetArch}
 secpolcompile -o build-${targetArch}/secpol.bin policy.secpol
-mkifs -v -r "$QNX_TARGET/${targetArch}" ${projectName}.build build-${targetArch}/${projectName}.ifs
-# Kernel selected: ${kernelBin}
-# Capture trace on target: tracelogger -n 1 -s 5 -f /tmp/trace.kev
-# Export for QNXScope:     traceprinter -f /tmp/trace.kev -o trace.txt
+mkifs -v -r "$QNX_TARGET/${targetArch}" -r build-${targetArch} ${projectName}.build build-${targetArch}/${projectName}.ifs
+# Expected BSP kernel: ${kernelBin}
+# Capture trace on target: tracelogger -s 5 -f /tmp/trace.kev
+# Decode on host:          traceprinter -f /tmp/trace.kev -o trace.txt
 `;
 
   return {

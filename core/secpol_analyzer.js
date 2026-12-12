@@ -1,3 +1,4 @@
+import { textBuffer } from './diff.js';
 /**
  * QNX OS 8.0 Security Policy (secpol) Static Validator & Hardening Engine
  * Checks QNX 8.0 discontinued abilities (interruptevent), least-privilege violations,
@@ -5,6 +6,12 @@
  */
 
 export const SECPOL_RULES = {
+  SECPOL_INCOMPLETE_STATEMENT: {
+    id: 'SECPOL_INCOMPLETE_STATEMENT',
+    severity: 'critical',
+    category: 'Policy Integrity',
+    title: 'Policy statement appears incomplete',
+  },
   SECPOL_INTERRUPTEVENT_DISCONTINUED: {
     id: 'SECPOL_INTERRUPTEVENT_DISCONTINUED',
     severity: 'critical',
@@ -15,7 +22,7 @@ export const SECPOL_RULES = {
     id: 'SECPOL_WILDCARD_ABILITY',
     severity: 'critical',
     category: 'Least Privilege',
-    title: 'Wildcard or unrestricted "all" ability defeats QNX security policy confinement',
+    title: 'Wildcard ability placeholder needs an explicit grant list',
   },
   SECPOL_ROOT_ABILITY_BROAD: {
     id: 'SECPOL_ROOT_ABILITY_BROAD',
@@ -27,7 +34,7 @@ export const SECPOL_RULES = {
     id: 'SECPOL_UNSCOPED_ATTACH',
     severity: 'medium',
     category: 'Namespace Confinement',
-    title: 'allow_attach permits broad root "/" path mounting',
+    title: 'Review root or wildcard attachment scope',
   },
   SECPOL_MISSING_TYPE_DECLARATION: {
     id: 'SECPOL_MISSING_TYPE_DECLARATION',
@@ -39,188 +46,154 @@ export const SECPOL_RULES = {
     id: 'SECPOL_MISSING_NONROOT_ALLOW',
     severity: 'info',
     category: 'Best Practice',
-    title: 'Add explicit "ability ... nonroot;" clauses for unprivileged QNX 8.0 services',
+    title: 'Review which abilities should also apply to non-root processes',
   },
 };
 
-const SENSITIVE_ABILITIES = ['setuid', 'setgid', 'mem_phys', 'procmgr_event', 'reboot', 'swap', 'channel_connect'];
+const sensitive = new Set(['setuid', 'setgid', 'mem_phys', 'procmgr_event', 'reboot', 'swap', 'channel_connect']);
+const builtins = new Set(['default', 'default_rules', 'self']);
+const quoteFile = file => /^[a-zA-Z0-9_./][a-zA-Z0-9_./-]*$/.test(file) ? file : "'" + file.replaceAll("'", "'\\''") + "'";
 
+// Parse a conservative subset of the policy language. Collect complete statements so
+// braces, comments and line breaks in ability sets don't hide a forbidden ability.
 export function analyzeSecpol(source, filename = 'policy.secpol') {
-  const normalized = String(source || '').replace(/\r\n/g, '\n');
-  const lines = normalized.split('\n');
-
-  const declaredTypes = new Set();
-  const referencedTypes = new Map();
-  const typeGrants = new Map();
-  const findings = [];
-  const fixedLines = [];
-
-  // Pass 1: gather declared types
-  for (let i = 0; i < lines.length; i++) {
-    const clean = lines[i].replace(/#.*$/, '').trim();
-    if (!clean) continue;
-    const typeDecl = clean.match(/^type\s+([a-zA-Z0-9_]+)(?:\s+([a-zA-Z0-9_]+))?\s*;?/);
-    if (typeDecl) {
-      declaredTypes.add(typeDecl[1]);
-      if (!typeGrants.has(typeDecl[1])) {
-        typeGrants.set(typeDecl[1], { abilities: [], attachPaths: [], channels: [], isPrivileged: false });
-      }
+  const { lines, render, source: input } = textBuffer(source);
+  const original = lines.join('\n');
+  const clean = original.replace(/#[^\n]*/g, s => ' '.repeat(s.length));
+  const statements = [...clean.matchAll(/[^;\s][^;]*;/g)];
+  const declaredTypes = new Set(), attributes = new Set(), referenced = new Map(), grants = new Map();
+  const findings = [], edits = [], prefix = [];
+  let nonroot = false;
+  const starts = [0];
+  for (let i = 0; i < original.length; i++) if (original[i] === '\n') starts.push(i + 1);
+  function lineOf(offset) {
+    let low = 0, high = starts.length;
+    while (low + 1 < high) {
+      const mid = (low + high) >>> 1;
+      if (starts[mid] <= offset) low = mid; else high = mid;
     }
+    return low + 1;
   }
-
-  // Pass 2: inspect rules & produce QNX 8.0 compliant fixes
-  let nonrootCount = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i];
-    const lineNo = i + 1;
-    const clean = raw.replace(/#.*$/, '').trim();
-    let outLine = raw;
-
-    if (!clean) {
-      fixedLines.push(outLine);
+  function flag(id, offset, message, remediation, fixable = false) {
+    const line = lineOf(offset);
+    findings.push({ ...SECPOL_RULES[id], line, snippet: lines[line - 1].trim(), message, remediation, fixable });
+  }
+  function entry(type) {
+    if (!grants.has(type)) grants.set(type, { abilities: [], attachPaths: [], channels: [], isPrivileged: false });
+    return grants.get(type);
+  }
+  function reference(type, pos) {
+    if (type && !builtins.has(type) && !attributes.has(type) && !referenced.has(type)) referenced.set(type, pos);
+  }
+  const tail = clean.slice(clean.lastIndexOf(';') + 1);
+  const unfinished = tail.search(/(?:^|\n)\s*(?:allow|allow_attach|type|attribute|ability)\s+/);
+  const malformed = statements.filter(({0:text}) => /^(?:type|allow|allow_attach|ability)\s/.test(text) &&
+    ((text.match(/\{/g)?.length ?? 0) !== (text.match(/\}/g)?.length ?? 0) ||
+     /\n\s*(?:type|allow|allow_attach)\s+\w+/.test(text)));
+  if (unfinished >= 0) malformed.push({ index: clean.length - tail.length + tail.search(/\S/) });
+  for (const { index } of malformed) {
+    flag('SECPOL_INCOMPLETE_STATEMENT', index, 'A statement may have a missing semicolon or unbalanced braces.',
+      'Check statement boundaries with secpolcompile. Automatic edits are disabled for this policy.');
+  }
+  for (const { 0: text } of statements) {
+    const decl = text.match(/^(type|attribute)\s+(\w+)\b/);
+    if (decl?.[1] === 'attribute') attributes.add(decl[2]);
+    else if (decl) { declaredTypes.add(decl[2]); entry(decl[2]); }
+  }
+  for (const { 0: text, index } of statements) {
+    const allow = text.match(/^allow\s+(\w+)\s+(\w+)\s*:\s*(\w+)\s+([\s\S]*);$/);
+    const attach = text.match(/^allow_attach\s+(\w+)\s+([\s\S]*);$/);
+    const shorthand = text.match(/^ability\s+(\w+)\s+([\s\S]+);$/);
+    const type = (allow || attach || shorthand)?.[1];
+    if (!type) continue;
+    reference(type, index);
+    const info = entry(type);
+    const end = index + text.length;
+    const raw = original.slice(index, end);
+    if (attach) {
+      const spec = attach[2].trim().replace(/^["']|["']$/g, '');
+      info.attachPaths.push(spec);
+      const path = spec.split(/\s/)[0];
+      if (['/', '/*', '/...', '/dev', '/dev/*', '/dev/...'].includes(path) || /\s\/(?:dev\/)?(?:\*|\.\.\.)\s/.test(spec)) {
+        const replace = /^\/(?:dev\/)?(?:\*|\.\.\.)$/.test(spec);
+        flag('SECPOL_UNSCOPED_ATTACH', index, `Inspect the scope of ${type}'s attachment at ${path}.`,
+          'Choose the exact resource manager path and any necessary channel type.', replace);
+        if (replace) {
+          prefix.push(`# TODO QNXScope: review allow_attach ${type} /dev/REPLACE_WITH_DEVICE; before enabling.`);
+          edits.push([index, end, '']);
+        }
+      }
       continue;
     }
-
-    if (/\bnonroot\b/i.test(clean)) {
-      nonrootCount++;
+    if (allow) {
+      reference(allow[2], index);
+      if (allow[3] === 'channel') info.channels.push(allow[2] + ':' + allow[4].trim());
+      if (allow[3] !== 'ability') continue;
     }
-
-    // Track allow / allow_attach / ability statements
-    const allowMatch = clean.match(/^allow\s+([a-zA-Z0-9_]+)\s+([a-zA-Z0-9_]+)\s*:\s*([a-zA-Z0-9_]+)\s+(.+?);?$/);
-    if (allowMatch) {
-      const [, srcType, tgtType, cls, perms] = allowMatch;
-      if (!referencedTypes.has(srcType)) referencedTypes.set(srcType, lineNo);
-      if (tgtType !== 'self' && !referencedTypes.has(tgtType)) referencedTypes.set(tgtType, lineNo);
-
-      if (!typeGrants.has(srcType)) {
-        typeGrants.set(srcType, { abilities: [], attachPaths: [], channels: [], isPrivileged: false });
-      }
-      const entry = typeGrants.get(srcType);
-
-      if (cls === 'ability') {
-        const abilities = perms.split(/[,\s]+/).filter(Boolean);
-        entry.abilities.push(...abilities);
-
-        // Rule 1: discontinued interruptevent in QNX 8.0
-        if (/\binterruptevent\b/i.test(perms)) {
-          findings.push({
-            ...SECPOL_RULES.SECPOL_INTERRUPTEVENT_DISCONTINUED,
-            line: lineNo,
-            snippet: clean,
-            message: `Type "${srcType}" requests discontinued "interruptevent" ability. In QNX OS 8.0, PROCMGR_AID_INTERRUPTEVENT was removed; only "interrupt" is required.`,
-            remediation: 'Replace "interruptevent" with "interrupt" (deduplicating if "interrupt" is already listed).',
-          });
-          outLine = outLine.replace(/\binterruptevent\b/gi, 'interrupt').replace(/\binterrupt\s+interrupt\b/gi, 'interrupt');
-        }
-
-        // Rule 2: wildcard / all abilities
-        if (/(?:^|\s)(\*|all)(?:\s|;|$)/i.test(perms)) {
-          entry.isPrivileged = true;
-          findings.push({
-            ...SECPOL_RULES.SECPOL_WILDCARD_ABILITY,
-            line: lineNo,
-            snippet: clean,
-            message: `Type "${srcType}" is granted wildcard ability ("${perms.trim()}"). A compromised process inherits full kernel capability.`,
-            remediation: `Replace wildcard with explicit QNX 8.0 abilities required by ${srcType} (e.g., pathspace, interrupt, mem_peer).`,
-          });
-        }
-
-        // Rule 3: sensitive abilities without range/subrange
-        const sensitiveHit = abilities.filter((a) => SENSITIVE_ABILITIES.includes(a.toLowerCase()));
-        if (sensitiveHit.length > 0 && !/range|subrange|nonroot/i.test(clean)) {
-          entry.isPrivileged = true;
-          findings.push({
-            ...SECPOL_RULES.SECPOL_ROOT_ABILITY_BROAD,
-            line: lineNo,
-            snippet: clean,
-            message: `Type "${srcType}" grants sensitive ability (${sensitiveHit.join(', ')}) without range or nonroot scoping.`,
-            remediation: `Restrict "${sensitiveHit.join(', ')}" to a bounded subrange or drop privileges immediately after initialization via procmgr_ability().`,
-          });
-        }
-      } else if (cls === 'channel') {
-        entry.channels.push(`${tgtType}:${perms}`);
+    const body = allow ? allow[4] : shorthand[2];
+    const at = index + text.length - body.length - 1;
+    const tokens = [...body.matchAll(/[^\s{},;]+/g)];
+    const abilities = tokens.map(t => t[0]);
+    info.abilities.push(...abilities);
+    if (abilities.includes('nonroot')) nonroot = true;
+    const broad = abilities.filter(v => sensitive.has(v));
+    if (broad.length) {
+      info.isPrivileged = true;
+      flag('SECPOL_ROOT_ABILITY_BROAD', index, `Review unrestricted ${broad.join(', ')} for ${type}.`,
+        'Remove unnecessary grants or apply supported subranges. nonroot extends the grant to non-root processes.');
+    }
+    const changes = [];
+    const retained = new Set(abilities.filter(v => !/^interruptevent(?:$|:)/.test(v)));
+    let wildcard = false;
+    for (const { 0: token, index: offset } of tokens) {
+      if (/^interruptevent(?:$|:)/.test(token)) {
+        flag('SECPOL_INTERRUPTEVENT_DISCONTINUED', at + offset, `${type} uses a discontinued ability.`,
+          'Replace interruptevent with interrupt. Verify required interrupt ranges.', true);
+        const next = token.replace(/^interruptevent/, 'interrupt');
+        changes.push([at + offset, at + offset + token.length, retained.has(next) ? '' : next]);
+        retained.add(next);
+      } else if (token === '*' || token === 'all') {
+        info.isPrivileged = wildcard = true;
+        flag('SECPOL_WILDCARD_ABILITY', at + offset, `${type} requests a wildcard or placeholder grant.`,
+          'Remove the placeholder. Enumerate only required, reviewed abilities.', true);
+        changes.push([at + offset, at + offset + token.length, '']);
       }
     }
-
-    // Standalone ability syntax: ability <type> <abilities...>;
-    const standaloneAbility = clean.match(/^ability\s+([a-zA-Z0-9_]+)\s+(.+?);?$/);
-    if (standaloneAbility) {
-      const [, srcType, rest] = standaloneAbility;
-      if (!referencedTypes.has(srcType)) referencedTypes.set(srcType, lineNo);
-      if (!typeGrants.has(srcType)) {
-        typeGrants.set(srcType, { abilities: [], attachPaths: [], channels: [], isPrivileged: false });
+    if (wildcard) prefix.push(`# TODO QNXScope: review allow ${type} self:ability { REQUIRED_ABILITIES }; before enabling.`);
+    if (changes.length) {
+      let next = raw;
+      for (const [start, finish, value] of changes.reverse()) {
+        next = next.slice(0, start - index) + value + next.slice(finish - index);
       }
-      typeGrants.get(srcType).abilities.push(...rest.split(/[,\s]+/).filter(Boolean));
-
-      if (/\binterruptevent\b/i.test(rest)) {
-        findings.push({
-          ...SECPOL_RULES.SECPOL_INTERRUPTEVENT_DISCONTINUED,
-          line: lineNo,
-          snippet: clean,
-          message: `Discontinued "interruptevent" ability on type "${srcType}". QNX 8.0 removed PROCMGR_AID_INTERRUPTEVENT; use "interrupt".`,
-          remediation: 'Replace "interruptevent" with "interrupt".',
-        });
-        outLine = outLine.replace(/\binterruptevent\b/gi, 'interrupt');
+      const kept = next.replace(/#[^\n]*/g, '').replace(/^[^{]*?:\s*ability\s+|^ability\s+\w+\s+/, '')
+        .replace(/[{};,]/g, ' ').trim().split(/\s+/).filter(v => v && !['nonroot','noinherit','unlock'].includes(v));
+      if (!kept.length) next = raw.match(/#[^\n]*/g)?.join('\n') ?? '';
+      else if (!next.includes('#')) {
+        const normalized = kept.length > 1 || /\bnonroot\b/.test(next) || next.includes('{');
+        const values = next.slice(at - index, -1).replace(/[{},]/g,' ').trim().replace(/\s+/g,' ');
+        next = `allow ${type} ${allow?.[2] ?? 'self'}:ability ${normalized ? '{ ' + values + ' }' : values};`;
       }
-      if (/(?:^|\s)(\*|all)(?:\s|;|$)/i.test(rest)) {
-        typeGrants.get(srcType).isPrivileged = true;
-        findings.push({
-          ...SECPOL_RULES.SECPOL_WILDCARD_ABILITY,
-          line: lineNo,
-          snippet: clean,
-          message: `Wildcard ability granted to "${srcType}".`,
-          remediation: 'Enumerate exact least-privilege abilities required by this resource manager.',
-        });
-      }
-    }
-
-    // allow_attach <type> <path>;
-    const attachMatch = clean.match(/^allow_attach\s+([a-zA-Z0-9_]+)\s+([^;]+);?$/);
-    if (attachMatch) {
-      const [, srcType, pathSpec] = attachMatch;
-      const p = pathSpec.trim().replace(/^["']|["']$/g, '');
-      if (!referencedTypes.has(srcType)) referencedTypes.set(srcType, lineNo);
-      if (!typeGrants.has(srcType)) {
-        typeGrants.set(srcType, { abilities: [], attachPaths: [], channels: [], isPrivileged: false });
-      }
-      typeGrants.get(srcType).attachPaths.push(p);
-
-      if (p === '/' || p === '/*' || p === '/dev' || p === '/dev/*') {
-        findings.push({
-          ...SECPOL_RULES.SECPOL_UNSCOPED_ATTACH,
-          line: lineNo,
-          snippet: clean,
-          message: `Type "${srcType}" can attach anywhere under "${p}", allowing pathname hijacking of sibling QNX resource managers.`,
-          remediation: `Narrow allow_attach to a specific mount point (e.g., /dev/${srcType.replace(/_t$/, '')}).`,
-        });
-      }
-    }
-
-    fixedLines.push(outLine);
-  }
-
-  // Pass 3: undeclared types check
-  for (const [tName, lineNo] of referencedTypes.entries()) {
-    if (!declaredTypes.has(tName) && tName !== 'self' && tName !== 'default_t') {
-      findings.push({
-        ...SECPOL_RULES.SECPOL_MISSING_TYPE_DECLARATION,
-        line: lineNo,
-        snippet: lines[lineNo - 1].trim(),
-        message: `Security type "${tName}" is used without a prior "type ${tName};" declaration.`,
-        remediation: `Declare "type ${tName};" at the top of ${filename} before compiling with secpolcompile.`,
-      });
+      edits.push([index, end, next]);
     }
   }
 
-  if (declaredTypes.size > 0 && nonrootCount === 0) {
-    findings.push({
-      ...SECPOL_RULES.SECPOL_MISSING_NONROOT_ALLOW,
-      line: 1,
-      snippet: `${declaredTypes.size} security types without explicit nonroot clauses`,
-      message: 'No explicit "nonroot" ability directives found; ensure user-space services drop uid=0 after acquiring QNX abilities.',
-      remediation: 'Pair non-root uid/gid launches (on -T <type> -u 100:100) with explicit nonroot ability clauses.',
-    });
+  const declarations = [];
+  for (const [type, pos] of referenced) {
+    if (declaredTypes.has(type)) continue;
+    flag('SECPOL_MISSING_TYPE_DECLARATION', pos, `No declaration for ${type} in this file.`,
+      `Check other policy units before adding type ${type};`, true);
+    declarations.push(`type ${type};`);
   }
+  if (declaredTypes.size > 0 && !nonroot) {
+    flag('SECPOL_MISSING_NONROOT_ALLOW', 0, 'No explicit nonroot grants were found.',
+      'Check service UIDs. Add nonroot only where the service needs that ability after dropping privileges.');
+  }
+  let fixed = original;
+  for (const [from, to, replacement] of edits.reverse()) {
+    fixed = fixed.slice(0, from) + replacement + fixed.slice(to);
+  }
+  if (malformed.length) for (const f of findings) f.fixable = false;
+  const fixedSource = malformed.length ? input : render([...declarations, ...prefix, ...fixed.split('\n')]);
 
   const sevWeight = { critical: 0, high: 1, medium: 2, info: 3 };
   findings.sort((a, b) => sevWeight[a.severity] - sevWeight[b.severity] || a.line - b.line);
@@ -231,13 +204,13 @@ export function analyzeSecpol(source, filename = 'policy.secpol') {
   );
   const securityScore = Math.max(0, Math.min(100, 100 - penalty));
 
-  const matrix = Array.from(typeGrants.entries()).map(([typeName, info]) => ({
+  const matrix = Array.from(grants.entries()).map(([typeName, info]) => ({
     type: typeName,
     declared: declaredTypes.has(typeName),
     abilities: [...new Set(info.abilities)],
     attachPaths: [...new Set(info.attachPaths)],
     channels: [...new Set(info.channels)],
-    risk: info.isPrivileged ? 'elevated' : 'confined',
+    risk: info.isPrivileged ? 'elevated' : !declaredTypes.has(typeName) ? 'review' : 'scoped',
   }));
 
   return {
@@ -254,8 +227,8 @@ export function analyzeSecpol(source, filename = 'policy.secpol') {
     declaredTypes: Array.from(declaredTypes),
     matrix,
     findings,
-    fixedSource: fixedLines.join('\n'),
-    compileCommand: `secpolcompile -o secpol.bin ${filename}`,
-    verifyCommand: `secpolcompile -e secpol_events.txt -o secpol.bin ${filename}`,
+    fixedSource,
+    compileCommand: `secpolcompile -o secpol.bin ${quoteFile(filename)}`,
+    verifyCommand: `secpolcompile ${quoteFile(filename)}`,
   };
 }

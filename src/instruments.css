@@ -1,0 +1,227 @@
+/* Workbench shell and source controls */
+::selection { background:#b9d7ff; color:#102040 }
+*:focus-visible {outline:2px solid #3175ff}
+button,a,select { touch-action:manipulation }
+input,textarea {caret-color:var(--accent)}
+header,.toolbar,.panel,.btn,select {transition:border-color .14s,background-color .14s}
+main>*,.page-head>*,.actions,.header-controls,.toolbar>* {min-width:0}
+h1,h2,h3,.path,.rule,.findings strong,.editor-meta code,.budget b,.slice-inspector {overflow-wrap:anywhere}
+.brand strong {font-size:21px;letter-spacing:-.05em}
+.brand small {font:10px/1.5 var(--mono);text-transform:uppercase;letter-spacing:.1em}
+.brand em {color:var(--accent);font-size:18px}
+.version {font:600 10.5px/1.4 var(--mono);color:#2459b5;align-self:flex-start;margin-top:3px;background:#eff5ff;padding:2px 6px;border:1px solid #d5e5fc;border-radius:5px}
+.engine {display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:550;color:var(--sub);margin-right:12px}
+.engine i {width:7px;height:7px;border-radius:100%;background:#079567;box-shadow:0 0 0 3px #dcf6ec}
+.preset {background:#f9fbfe}
+.preset select {max-width:315px}
+nav a:hover {color:var(--accent)}
+.nav-name {white-space:nowrap}
+nav a[href="#codelab"] {margin-left:auto}
+nav a[aria-current]::after {height:3px;border-radius:3px 3px 0 0}
+.btn {min-height:36px;box-shadow:0 1px 2px #203a5810}
+.btn.primary {background:#1554dc;border-color:#104dd0}
+.plain {background:none;border:0;padding:6px}
+.path {max-width:100ch;letter-spacing:-.01em}
+.command code {white-space:pre-wrap}
+footer {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--sub);font:11px/1.5 var(--mono);border-top:1px solid var(--line);padding-top:16px;margin-top:10px}
+.exports,.exports label,.modal-foot,.preview-metrics,.tool-choice,.file-toolbar h2 {display:flex;align-items:center}
+.exports {border:1px solid #ced7e3;border-radius:6px;background:white}
+.exports label {position:relative}
+.exports select {border:0;background:none;appearance:none;font-size:12px;font-weight:600;line-height:1.3;padding:9px 24px 9px 12px;max-width:130px}
+.exports label svg {pointer-events:none;position:absolute;right:8px}
+.exports .btn {min-height:34px;border:0;border-left:1px solid var(--line);border-radius:0 6px 6px 0;box-shadow:none}
+.fix-modal {padding:0;width:min(820px,94vw);max-width:94vw;border:0;border-radius:12px;color:inherit;box-shadow:0 8px 40px #0b1c3880}
+.fix-modal::backdrop {background:rgba(10,22,43,.57)}
+.fix-modal .diff {max-height:47vh}
+.preview-metrics,.modal-foot,.tool-choice {flex-wrap:wrap;gap:12px;justify-content:space-between}
+.preview-metrics,.modal-foot {border-top:1px solid var(--line);font-size:13px;padding:14px 18px;background:#f6f8fb}
+.preview-metrics b {margin-left:5px;font-family:var(--mono)}
+.modal-foot small {max-width:48ch}
+.modal-foot .actions {flex-shrink:0}
+.icon-box {color:var(--accent);background:#edf4ff;border-color:#dceaff}
+.pillar:nth-child(2) .icon-box {color:#763ec3;background:#f4eeff;border-color:#ebdeff}
+.pillar:nth-child(3) .icon-box {color:#007860;background:#e5faf4;border-color:#c6f3e7}
+.pillar:nth-child(4) .icon-box {color:#9a520f;background:#fff3e2;border-color:#ffe0b4}
+.pillar {position:relative}
+.pillar h3 {position:absolute;left:57px;top:20px;font-size:15px}
+.pillar-head {margin-bottom:6px}
+.pillar-metric {margin:5px 0 8px}
+.pillar p {min-height:36px}
+.gate-foot {background:#f9fbfd;border-radius:0 0 11px 11px}
+.gate-body {padding:14px 24px 16px;gap:clamp(18px,3vw,54px)}
+.gate-counts>div {padding:6px 0}
+.gate-counts span,.pager {font-size:12px}
+.gate-counts>div:first-child b {color:var(--critical)}
+.kpi-strip>div {padding:13px 17px}
+.kpi-strip span {font-size:11.5px;font-weight:540}
+.kpi-strip small {margin-left:5px;letter-spacing:0}
+.diff-head {border-top:1px solid var(--line);font-weight:600;justify-content:space-between;background:#f6f8fb}
+.diff {font:12px/21px var(--mono)}
+.diff-row {padding-inline:10px}
+.diff-row.del {color:#a91d2e;background:#ffebeb}
+.diff-row.add {color:#056343;background:#def8eb}
+.diff-row span {font-size:10.5px}
+.diff-row b {user-select:none}
+.editor .panel-head {background:#f9fbfe;border-radius:11px 11px 0 0}
+.editor .editing {background:#fff}
+.gutter {color:#5f6f86;padding:14px 10px}
+.gutter,.editing textarea {font-size:12.5px;line-height:21px}
+.editing textarea {padding-left:14px}
+.editor:focus-within {border-color:var(--accent)}
+.editor textarea:focus-visible {outline:none}
+.toolbar {padding:0;background:none;border:0}
+.security .editing {height:302px}
+.security table {table-layout:fixed}
+.security table td,.security table th {padding:9px 10px;overflow-wrap:anywhere}
+.security table :is(th,td):first-child {width:23%}
+.security table :is(th,td):nth-child(2) {width:16%}
+.security table :is(th,td):last-child {width:18%}
+.tool-choice {padding:5px 15px 5px 5px}
+.tool-choice code {font-size:12px}
+.file-toolbar h2 {gap:8px;font-size:14px}
+.toolchain .generated,.snippets .generated {white-space:pre-wrap;overflow-wrap:anywhere}
+.finding-body {font-size:13px}
+.finding-body pre {overflow-wrap:anywhere}
+.findings summary:hover {background:#f7faff}
+.findings summary:focus-visible {outline-offset:-3px}
+.findings .expand {font-size:19px;line-height:1;top:13px}
+.findings details[open] .expand {top:20px}
+
+/* Dark timing display, shared by measured intervals and host simulations */
+.monitor {color:#edf5ff;background:#101f36;border:1px solid #15253f;border-radius:11px}
+.monitor .panel-head {border-color:#2d4059}
+.monitor .panel-head h2 svg,.monitor .inspect {color:#72e4d6}
+.monitor .panel-head small,.monitor .scope-label,.monitor .ruler,.monitor .empty {color:#abbed7}
+.monitor .scope-row {border-color:#22364f}
+.monitor .scope-row[data-selected=true] .lane {background:#192f4b}
+.monitor .scope-row[data-selected=true] .lane-name,.monitor .slice-inspector svg {color:#66e4ce}
+.monitor .lane-name {color:#d6e3f5;font-size:11.5px}
+.monitor .lane-name b {background:#263d5a;color:#e2efff;padding:1px 5px;font-size:10px}
+.monitor .scope-top,.monitor .scope-row {grid-template-columns:minmax(190px,18%) minmax(0,1fr)}
+.monitor.compact .scope-top,.monitor.compact .scope-row {grid-template-columns:174px minmax(0,1fr)}
+.monitor .lane {background:none;height:38px}
+.monitor.compact .lane {height:29px}
+.monitor .tick {stroke:#435975;stroke-dasharray:2 3}
+.monitor .subtick {stroke:#203653}
+.monitor .baseline {stroke:#35506b}
+.monitor .selected-slice {stroke:white;stroke-width:1.5px}
+.monitor .legend,.monitor .slice-inspector {color:#c1d1e5;border-color:#314560;gap:16px}
+.monitor .legend {font-size:11px;font-weight:500}
+.monitor .slice-inspector {background:#1c324c;border-radius:0 0 11px 11px}
+.monitor .slice-inspector b {color:white}
+.monitor .slice-inspector b:last-child {margin-left:auto;color:#64e9d4}
+.monitor .scope-foot {background:#162941;border-radius:0 0 11px 11px;justify-content:flex-start}
+.monitor .scope-foot span:last-child {margin-left:auto;color:white}
+.legend i {width:9px;height:8px}
+
+@media (max-width:1150px) {
+  nav {gap:12px;justify-content:space-between}
+  nav a {font-size:12px;gap:5px}
+  nav a[href="#codelab"] {margin:0}
+  .engine {display:none}
+  .pillar h3 {font-size:14px;left:51px}
+  .header-controls {justify-content:flex-end}
+  .security table {table-layout:auto}
+  .security table :is(th,td) {width:auto!important}
+  .security td .severity {font-size:9px}
+}
+@media (min-width:761px) and (max-width:1000px) {
+  .pillars {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pillar h3 {top:18px}
+  .grade {font-size:10px}
+  nav a>svg {display:none}
+  nav a {font-size:11px;gap:4px;padding:0}
+  nav {gap:5px}
+  .header-controls {padding-block:10px}
+  .version {display:none}
+  .gate-body {padding-inline:12px;gap:12px}
+  .monitor.compact .scope-row,.monitor.compact .scope-top {grid-template-columns:140px minmax(0,1fr)}
+  .monitor .legend {gap:9px}
+  .monitor .ruler {font-size:9px}
+  .monitor .lane-name {font-size:10.5px}
+  .security {grid-template-columns:minmax(0,1fr)}
+  .overview-top {grid-template-columns:minmax(0,.86fr) minmax(0,1.14fr)}
+  .gate .panel-head {padding-inline:12px;gap:6px}
+}
+@media (max-width:760px) {
+  .header-row {gap:10px}
+  .header-controls {justify-content:flex-start}
+  .header-controls:has(>button:first-of-type:not(.upload):nth-child(2)) {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .header-controls .btn {padding-inline:8px}
+  .header-controls .preset {grid-row:1}
+  nav {display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:0}
+  nav a {grid-column:span 3;font-size:11.5px;gap:5px;min-height:38px}
+  nav a:nth-child(n+5) {grid-column:span 4}
+  .pillar h3 {left:52px;top:18px;font-size:13px}
+  .monitor .scope-row,.monitor .scope-top,.monitor.compact .scope-row,.monitor.compact .scope-top {grid-template-columns:134px minmax(0,1fr)}
+  .monitor .scope {padding-inline:12px}
+  .monitor .ruler,.monitor .scope-label {font-size:9px}
+  .monitor .lane-name {font-size:10px;padding-right:7px}
+  .monitor .legend,.monitor .slice-inspector {padding:10px 12px;font-size:10px;gap:8px}
+  .monitor .legend span {gap:4px}
+  .monitor .lane-name b {padding:1px 3px;font-size:9px}
+  .monitor .lane {height:33px}
+  .page-head .actions {gap:7px}
+  .page-head .actions>.btn {padding-inline:10px}
+  .editor .editing,.security .editing {height:310px}
+  .security table :is(th,td) {padding:7px;min-width:65px}
+  .security table :is(th,td):nth-child(2) {display:none}
+  .security .severity {font-size:8px;padding:2px 4px}
+  .security table td code {font-size:10px}
+  .fields label {flex-basis:100%}
+  .switches button {padding:6px 8px;overflow-wrap:anywhere}
+  .actions>.btn {min-width:0;overflow-wrap:anywhere}
+  .table-wrap th,.table-wrap td {padding:10px;font-size:11px}
+  .btn {min-height:36px}
+  .command>svg {display:none}
+  .command .copy {min-height:34px}
+  .modal-foot .actions {flex-shrink:1}
+  .kpi-strip>div {padding:10px 12px}
+  .gutter,.editing textarea,.diff {font-size:12px}
+  .diff-row {grid-template-columns:22px 22px 14px minmax(0,1fr);padding:0 6px}
+  .diff-row span {font-size:9px}
+  .mini-score {font-size:11px}
+  footer {font-size:10px}
+}
+@media (max-width:520px) {
+  nav a:nth-child(-n+4)>svg, nav a:nth-child(-n+4) .count {display:none}
+  nav a {font-size:11px;letter-spacing:-.015em}
+  .header-row {display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:7px;padding-block:10px}
+  .header-controls {display:contents}
+  .header-controls .preset {grid-column:1/-1;grid-row:2}
+  .header-row .version {display:none}
+  .header-row .brand {margin-right:auto;gap:7px}
+  .header-row .brand svg {width:31px;height:31px}
+  .header-row .brand strong {font-size:17px}
+  .header-row .brand em {font-size:14px}
+  .header-row .brand small {font-size:9px}
+  .header-row .header-controls .btn:not(.upload) {font-size:0;gap:0;padding:0;width:33px}
+  .header-row .header-controls .upload {font-size:11px;grid-column:4;white-space:nowrap}
+  .upload .long-name {display:none}
+  .page-head:has(.lab-progress) .actions {width:100%}
+  .lab-progress span {gap:14px}
+  .preset select {max-width:none}
+  .header-controls .btn {font-size:11.5px}
+  .gate-body {gap:13px;padding:10px 15px}
+  .pillar h3 {position:static;margin-top:4px;font-size:13px}
+  .actions>.btn,.exports .btn {font-size:11px}
+  .exports select {max-width:94px;font-size:11px;padding-inline:9px 22px}
+  .exports .btn {padding-inline:8px}
+  .exports .btn svg {display:none}
+  .monitor .legend {flex-wrap:wrap}
+  .monitor .ruler span:nth-child(2),.monitor .ruler span:nth-child(4) {display:none}
+  .monitor .ruler span:nth-child(3) {left:45%}
+  .monitor .scope-foot span:last-child {margin:0}
+  .monitor .scope-row,.monitor .scope-top,.monitor.compact .scope-row,.monitor.compact .scope-top {grid-template-columns:118px minmax(0,1fr)}
+  .security .table-wrap table {table-layout:fixed}
+  .panel-head h2 {font-size:14px}
+  .budget {grid-template-columns:1fr 1fr}
+  .toast {left:12px;right:12px}
+  .preview-metrics,.modal-foot {padding:10px 12px}
+}
+@media (max-width:359px) {
+  nav a {font-size:10px;gap:3px}
+  nav a>svg {display:none}
+  .shell {width:calc(100% - 20px)}
+  .brand .version {display:none}
+}

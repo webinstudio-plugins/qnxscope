@@ -1,252 +1,147 @@
 #!/usr/bin/env node
-/**
- * QNXScope 8.0 — Cross-Platform Host CLI (Windows / macOS / Linux)
- * Static analyzer, 7.1 -> 8.0 migrator, secpol auditor, SAT trace profiler, and CMake toolchain generator for QNX OS 8.0.
- */
-
+/** QNXScope v2.0 host CLI. No npm runtime dependencies or target tools required. */
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import {
-  analyzeBuildfile,
-  analyzeSecpol,
-  analyzeTrace,
-  scanPortingSource,
-  generateToolchainBundle,
-  analyzeProjectBundle,
-} from '../core/index.js';
+import { parseArgs } from 'node:util';
+import { generateToolchainBundle, summarize, fixSummary } from '../core/index.js';
+import { resultsOf, scoreOf } from '../core/fixer.js';
+import { formatReport } from '../core/reporters.js';
+import { loadPlans, writePlans } from './files.mjs';
 
-const C = {
-  reset: '\x1b[0m',
-  bold: '\x1b[1m',
-  dim: '\x1b[2m',
-  red: '\x1b[31m',
-  yellow: '\x1b[33m',
-  green: '\x1b[32m',
-  cyan: '\x1b[36m',
-  gray: '\x1b[90m',
-};
+const usage = `QNXScope 8.0 · v2.0.0 · deterministic host tools
 
-function badge(sev) {
-  if (sev === 'critical') return `${C.red}[CRITICAL]${C.reset}`;
-  if (sev === 'high') return `${C.yellow}[HIGH]${C.reset}`;
-  if (sev === 'medium') return `${C.cyan}[MEDIUM]${C.reset}`;
-  return `${C.gray}[INFO]${C.reset}`;
-}
+  qnxscope audit <directory|file>           Scan supported files recursively
+  qnxscope migrate <file.build> [--write <out>]  Preview or export an mkifs migration
+  qnxscope secpol <file.secpol>             Inspect policy grants and compile command
+  qnxscope trace <file.csv|trace|txt>       Profile scheduling and IPC
+  qnxscope port <file.c|cpp|h|mk>           Report QNX 7.1 → 8.0 porting issues
+  qnxscope fix <target> [--dry-run | --write | --restore] [--json]
+  qnxscope toolchain [--arch aarch64le|x86_64] [--name <project>] [--out <dir>] [--json]
 
-function verdictColor(verdict) {
-  if (verdict === 'QNX8_VERIFIED' || verdict === 'READY' || verdict === 'HARDENED' || verdict === 'DETERMINISTIC' || verdict === 'QNX8_CLEAN') {
-    return `${C.green}${verdict}${C.reset}`;
+Analysis commands support --format text|json|sarif|junit|markdown, --json and --fail-on-critical.
+fix defaults to a preview. Redirect stdout for an apply-ready patch. Scores go to stderr.
+--write creates *.qnxscope.bak files. --restore refuses to replace subsequent edits.
+Exit codes: 0 success, 1 input/usage error, 2 blocked by --fail-on-critical.`;
+
+const kinds = { audit: null, migrate: 'buildfile', secpol: 'secpol', trace: 'trace', port: 'source' };
+const keys = { buildfile: 'buildReport', secpol: 'secpolReport', trace: 'traceReport', source: 'portReport' };
+const labels = { buildfile: 'mkifs Buildfile', secpol: 'Security Policy', trace: 'SAT RTOS Trace', source: 'C/C++ Porting' };
+const string = { type: 'string' }, bool = { type: 'boolean' };
+
+function projectJSON(target, plans) {
+  const name = path.basename(path.resolve(target));
+  const reports = Object.fromEntries(Object.values(keys).map(key => [key, null]));
+  const files = [];
+  for (const { kind, filename, before: report } of plans) {
+    reports[keys[kind]] ??= report;
+    files.push({ filename, kind, score: scoreOf(report), grade: report.grade, findings: resultsOf(report) });
   }
-  if (verdict === 'BLOCK_RELEASE' || verdict === 'BLOCKED' || verdict === 'NON_COMPLIANT' || verdict === 'DEADLINE_RISK' || verdict === 'BREAKING_CHANGES') {
-    return `${C.red}${verdict}${C.reset}`;
-  }
-  return `${C.yellow}${verdict}${C.reset}`;
+  const meta = reports.buildReport?.metadata;
+  const toolchain = generateToolchainBundle({
+    arch: meta?.architecture.includes('x86') ? 'x86_64' : 'aarch64le',
+    projectName: name.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'qnx8_app',
+    instrumented: meta?.isInstrumentedKernel ?? true,
+  });
+  return { name, ...summarize(plans), ...reports, files, toolchain };
 }
 
-function usage() {
-  console.log(`
-${C.bold}QNXScope 8.0${C.reset} — Host-side Static Analyzer, Migrator & RTOS Profiler for QNX OS 8.0
-
-${C.bold}Usage:${C.reset}
-  qnxscope audit <dir> [--json] [--fail-on-critical]      Full 4-pillar audit of a QNX project folder
-  qnxscope migrate <file.build> [--write <out>] [--json]  Audit mkifs .build file & emit QNX 8.0 unified diff
-  qnxscope secpol <file.secpol> [--json]                  Validate QNX 8.0 security policy & emit secpolcompile cmd
-  qnxscope trace <trace.csv|txt> [--json]                 Analyze tracelogger/traceprinter RTOS jitter & inversions
-  qnxscope port <file.c|cpp|mk> [--json]                  Scan C/C++/Makefile for QNX 7.1 -> 8.0 breaking changes
-  qnxscope toolchain [--arch aarch64le|x86_64] [--out <dir>]  Generate QNX SDP 8.0 CMake toolchain & QEMU script
-`);
-}
-
-function findFirstByExt(dir, exts, excludeNames = []) {
-  const entries = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile());
-  for (const ext of exts) {
-    for (const e of entries) {
-      const lower = e.name.toLowerCase();
-      if (excludeNames.includes(lower)) continue;
-      if (lower.endsWith(ext)) {
-        return path.join(dir, e.name);
-      }
+function printAnalysis(plans, command) {
+  const { overallScore, verdict, totals } = summarize(plans);
+  console.log(`QNXScope 8.0 · ${command} · ${plans.length} file(s)`);
+  console.log(`Verdict: ${verdict}  |  Overall Score: ${overallScore}/100  |  Critical: ${totals.critical}  |  High: ${totals.high}`);
+  for (const { kind, filename, before: r, diff } of plans) {
+    console.log(`\n${labels[kind]} · ${filename} · ${scoreOf(r)}/100 (${r.grade})`);
+    if (r.metadata) console.log(`Target: ${r.metadata.architecture}  |  Stack: ${r.metadata.networkStack}  |  Changed lines: ${diff.changedLines}`);
+    if (r.compileCommand) console.log(`Types: ${r.declaredTypes.join(', ') || '—'}\nHost compile: ${r.compileCommand}`);
+    if (r.summary) {
+      const s = r.summary;
+      console.log(`${r.eventCount} events · ${r.cpuCount} CPU(s) · ${r.windowUs} us window · ${s.priorityInversions} inversion(s)`);
+      const dispatch = s.dispatchSamples ? `p50=${s.p50LatencyUs}us p95=${s.p95LatencyUs}us p99=${s.p99LatencyUs}us max=${s.maxLatencyUs}us` : 'no complete samples';
+      console.log(`Dispatch: ${dispatch} | IPC ${r.ipcStats.count ? 'p95=' + r.ipcStats.p95Us + 'us' : 'no complete samples'}`);
     }
-  }
-  return null;
-}
-
-function printFindings(label, items) {
-  console.log(`\n${C.bold}${label}${C.reset} (${items.length})`);
-  if (!items.length) {
-    console.log(`  ${C.green}✓ No issues found.${C.reset}`);
-    return;
-  }
-  for (const f of items) {
-    const loc = f.line ? `L${f.line}` : f.timeUs !== undefined ? `t=${f.timeUs}us` : '-';
-    console.log(`  ${badge(f.severity)} ${C.bold}${f.id}${C.reset} (${loc}) — ${f.title}`);
-    if (f.message) console.log(`      ${C.dim}${f.message}${C.reset}`);
-    if (f.remediation) console.log(`      ${C.cyan}Fix:${C.reset} ${f.remediation}`);
+    const findings = resultsOf(r);
+    if (!findings.length) console.log('  No findings.');
+    for (const f of findings) {
+      const where = [f.line && 'L' + f.line, f.timeUs != null && `t=${f.timeUs}us`].filter(Boolean).join(', ');
+      console.log(`  [${f.severity.toUpperCase()}] ${f.id} (${where}) — ${f.title}`);
+      if (f.message) console.log('    ' + f.message);
+      if (f.remediation) console.log('    ' + f.remediation);
+    }
+    if (command === 'migrate' && diff.changedLines) process.stdout.write('\n' + diff.unifiedText);
   }
 }
 
-const args = process.argv.slice(2);
-const cmd = args[0];
-const asJson = args.includes('--json');
-const failOnCritical = args.includes('--fail-on-critical');
-
-if (!cmd || cmd === '--help' || cmd === '-h') {
-  usage();
-  process.exit(0);
+function toolchain(opts, format) {
+  const bundle = generateToolchainBundle({ arch: opts.arch, projectName: opts.name });
+  if (opts.out) {
+    fs.mkdirSync(opts.out, { recursive: true });
+    for (const [name, text] of [[bundle.cmakeFilename, bundle.cmakeToolchain], [bundle.qemuFilename, bundle.qemuScript]]) {
+      const file = path.join(opts.out, name);
+      fs.writeFileSync(file, text, 'utf8');
+      if (format === 'text') console.log('Generated ' + file);
+    }
+  }
+  if (format === 'json') console.log(JSON.stringify(bundle, null, 2));
+  else if (!opts.out) console.log(`=== ${bundle.cmakeFilename} ===\n${bundle.cmakeToolchain}\n=== ${bundle.qemuFilename} ===\n${bundle.qemuScript}\n=== Host build recipe ===\n${bundle.mkifsSnippet}`);
 }
 
-try {
-  if (cmd === 'audit') {
-    const targetDir = args[1];
-    if (!targetDir || !fs.existsSync(targetDir)) {
-      console.error(`Error: Directory not found: ${targetDir || '(missing)'}`);
-      process.exit(1);
-    }
-    const buildPath = findFirstByExt(targetDir, ['.build']);
-    const secpolPath = findFirstByExt(targetDir, ['.secpol']);
-    const tracePath = findFirstByExt(targetDir, ['.csv', '.trace', '.txt'], ['cmakelists.txt', 'readme.txt', 'license.txt']);
-    const srcPath = findFirstByExt(targetDir, ['.c', '.cpp', '.cc', '.h', '.mk']);
-
-    const report = analyzeProjectBundle({
-      name: path.basename(path.resolve(targetDir)),
-      buildfile: buildPath ? fs.readFileSync(buildPath, 'utf8') : '',
-      buildfileName: buildPath ? path.basename(buildPath) : 'system.build',
-      secpol: secpolPath ? fs.readFileSync(secpolPath, 'utf8') : '',
-      secpolName: secpolPath ? path.basename(secpolPath) : 'policy.secpol',
-      trace: tracePath ? fs.readFileSync(tracePath, 'utf8') : '',
-      traceName: tracePath ? path.basename(tracePath) : 'trace.csv',
-      source: srcPath ? fs.readFileSync(srcPath, 'utf8') : '',
-      sourceName: srcPath ? path.basename(srcPath) : 'main.c',
-    });
-
-    if (asJson) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log(`\n${C.bold}QNXScope 8.0 Audit Report${C.reset} — ${report.name}`);
-      console.log(`Verdict: ${verdictColor(report.verdict)}  |  Overall Score: ${C.bold}${report.overallScore}/100${C.reset}  |  Critical: ${report.totals.critical}  |  High: ${report.totals.high}`);
-      if (report.buildReport) {
-        console.log(`  • Buildfile (${report.buildReport.metadata.filename}): ${report.buildReport.readinessScore}/100 (${verdictColor(report.buildReport.grade)}) — arch=${report.buildReport.metadata.architecture}, net=${report.buildReport.metadata.networkStack}`);
-        printFindings('mkifs Buildfile Diagnostics', report.buildReport.findings);
+function main([command, ...args]) {
+  if (!command || ['--help','-h'].includes(command) || args.includes('--help')) return console.log(usage);
+  if (command === '--version') return console.log('2.0.0');
+  const analysis = Object.hasOwn(kinds, command);
+  if (!analysis && !['fix','toolchain'].includes(command)) throw new Error(`Unknown command: ${command}`);
+  const { values: opts, positionals } = parseArgs({
+    args, allowPositionals: true,
+    options: {
+      format: string, json: bool,
+      ...(command === 'toolchain' ? { arch: string, name: string, out: string } : { 'fail-on-critical': bool }),
+      ...(command === 'migrate' ? { write: string } : {}),
+      ...(command === 'fix' ? { write: bool, 'dry-run': bool, restore: bool } : {}),
+    },
+  });
+  const format = opts.format ?? (opts.json ? 'json' : 'text');
+  const allowed = analysis ? ['text','json','sarif','junit','markdown'] : ['text','json'];
+  if (!allowed.includes(format) || (opts.json && format !== 'json')) throw new Error(`Choose one format: ${allowed.join(', ')}`);
+  if (positionals.length !== (command === 'toolchain' ? 0 : 1)) throw new Error('Check the number of inputs with --help.');
+  if (command === 'toolchain') return toolchain(opts, format);
+  if ([opts.write, opts.restore, opts['dry-run']].filter(Boolean).length > 1) throw new Error('Choose only one of --write, --dry-run or --restore.');
+  const [target] = positionals;
+  const plans = loadPlans(target, kinds[command], opts.restore);
+  let gate = summarize(plans);
+  if (command === 'fix') {
+    const summary = fixSummary(plans);
+    const mode = opts.write ? 'write' : opts.restore ? 'restore' : 'dry-run';
+    if (opts.write || opts.restore) writePlans(plans, opts.restore);
+    const { before, after, changedFiles } = summary;
+    gate = after;
+    if (format === 'json') console.log(JSON.stringify({ mode, ...summary }, null, 2));
+    else {
+      process.stdout.write(summary.unifiedDiff);
+      console.error(`QNXScope ${mode} · ${changedFiles} changed file(s) · Readiness: ${before.overallScore}/100 -> ${after.overallScore}/100 · Critical: ${before.totals.critical} -> ${after.totals.critical}`);
+      for (const f of summary.files) {
+        for (const issue of f.remainingCritical) console.error(`  Review ${f.filename}:${issue.line ?? 1} · ${issue.id}`);
       }
-      if (report.secpolReport) {
-        console.log(`\n  • Security Policy (${report.secpolReport.filename}): ${report.secpolReport.securityScore}/100 (${verdictColor(report.secpolReport.grade)})`);
-        printFindings('secpol Diagnostics', report.secpolReport.findings);
-      }
-      if (report.traceReport) {
-        const s = report.traceReport.summary;
-        console.log(`\n  • SAT RTOS Trace (${report.traceReport.filename}): ${report.traceReport.healthScore}/100 (${verdictColor(report.traceReport.grade)}) — p50=${s.p50LatencyUs}us p95=${s.p95LatencyUs}us max=${s.maxLatencyUs}us inversions=${s.priorityInversions}`);
-        printFindings('RTOS Scheduling Anomalies', report.traceReport.anomalies);
-      }
-      if (report.portReport) {
-        console.log(`\n  • C/C++ Source (${report.portReport.filename}): ${report.portReport.portScore}/100 (${verdictColor(report.portReport.grade)})`);
-        printFindings('QNX 7.1 -> 8.0 Porting Findings', report.portReport.findings);
-      }
-    }
-
-    if (failOnCritical && report.totals.critical > 0) {
-      process.exit(2);
-    }
-  } else if (cmd === 'migrate') {
-    const file = args[1];
-    if (!file || !fs.existsSync(file)) {
-      console.error(`Error: Buildfile not found: ${file || '(missing)'}`);
-      process.exit(1);
-    }
-    const report = analyzeBuildfile(fs.readFileSync(file, 'utf8'), path.basename(file));
-    const writeIdx = args.indexOf('--write');
-    if (writeIdx !== -1 && args[writeIdx + 1]) {
-      fs.writeFileSync(args[writeIdx + 1], report.migratedSource, 'utf8');
-    }
-    if (asJson) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log(`\n${C.bold}QNXScope mkifs Migrator${C.reset} — ${report.metadata.filename}`);
-      console.log(`Score: ${report.readinessScore}/100 (${verdictColor(report.grade)})  |  Changed Lines: ${report.diff.changedLines}`);
-      printFindings('Diagnostics', report.findings);
-      console.log(`\n${C.bold}Unified Patch Diff (QNX 7.1 -> QNX 8.0):${C.reset}`);
-      for (const line of report.diff.unifiedText.split('\n')) {
-        if (line.startsWith('+') && !line.startsWith('+++')) console.log(`${C.green}${line}${C.reset}`);
-        else if (line.startsWith('-') && !line.startsWith('---')) console.log(`${C.red}${line}${C.reset}`);
-        else console.log(`${C.gray}${line}${C.reset}`);
-      }
-    }
-    if (failOnCritical && report.counts.critical > 0) process.exit(2);
-  } else if (cmd === 'secpol') {
-    const file = args[1];
-    if (!file || !fs.existsSync(file)) {
-      console.error(`Error: secpol file not found: ${file || '(missing)'}`);
-      process.exit(1);
-    }
-    const report = analyzeSecpol(fs.readFileSync(file, 'utf8'), path.basename(file));
-    if (asJson) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log(`\n${C.bold}QNXScope Security Policy Auditor${C.reset} — ${report.filename}`);
-      console.log(`Score: ${report.securityScore}/100 (${verdictColor(report.grade)})  |  Types: ${report.declaredTypes.join(', ') || '(none)'}`);
-      console.log(`Host Compile: ${C.cyan}${report.compileCommand}${C.reset}`);
-      printFindings('Policy Diagnostics', report.findings);
-    }
-    if (failOnCritical && report.counts.critical > 0) process.exit(2);
-  } else if (cmd === 'trace') {
-    const file = args[1];
-    if (!file || !fs.existsSync(file)) {
-      console.error(`Error: Trace file not found: ${file || '(missing)'}`);
-      process.exit(1);
-    }
-    const report = analyzeTrace(fs.readFileSync(file, 'utf8'), path.basename(file));
-    if (asJson) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      const s = report.summary;
-      console.log(`\n${C.bold}QNXScope SAT RTOS Trace Profiler${C.reset} — ${report.filename}`);
-      console.log(`Health: ${report.healthScore}/100 (${verdictColor(report.grade)})  |  Events: ${report.eventCount}  |  Window: ${report.windowUs} us  |  CPUs: ${report.cpuCount}`);
-      console.log(`Latency: p50=${s.p50LatencyUs}us  p95=${s.p95LatencyUs}us  p99=${s.p99LatencyUs}us  max=${s.maxLatencyUs}us  |  IPC p95=${report.ipcStats.p95Us}us`);
-      printFindings('RTOS Anomalies', report.anomalies);
-    }
-    if (failOnCritical && report.anomalies.some((a) => a.severity === 'critical')) process.exit(2);
-  } else if (cmd === 'port') {
-    const file = args[1];
-    if (!file || !fs.existsSync(file)) {
-      console.error(`Error: Source file not found: ${file || '(missing)'}`);
-      process.exit(1);
-    }
-    const report = scanPortingSource(fs.readFileSync(file, 'utf8'), path.basename(file));
-    if (asJson) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log(`\n${C.bold}QNXScope QNX 7.1 -> 8.0 Source Porting Scanner${C.reset} — ${report.filename}`);
-      console.log(`Score: ${report.portScore}/100 (${verdictColor(report.grade)})`);
-      printFindings('Porting Issues', report.findings);
-    }
-    if (failOnCritical && report.counts.critical > 0) process.exit(2);
-  } else if (cmd === 'toolchain') {
-    const archIdx = args.indexOf('--arch');
-    const arch = archIdx !== -1 && args[archIdx + 1] ? args[archIdx + 1] : 'aarch64le';
-    const projIdx = args.indexOf('--name');
-    const projectName = projIdx !== -1 && args[projIdx + 1] ? args[projIdx + 1] : 'qnx8_app';
-    const bundle = generateToolchainBundle({ arch, projectName });
-
-    const outIdx = args.indexOf('--out');
-    if (outIdx !== -1 && args[outIdx + 1]) {
-      const outDir = args[outIdx + 1];
-      fs.mkdirSync(outDir, { recursive: true });
-      fs.writeFileSync(path.join(outDir, bundle.cmakeFilename), bundle.cmakeToolchain, 'utf8');
-      fs.writeFileSync(path.join(outDir, bundle.qemuFilename), bundle.qemuScript, 'utf8');
-      console.log(`${C.green}Generated:${C.reset} ${path.join(outDir, bundle.cmakeFilename)} and ${path.join(outDir, bundle.qemuFilename)}`);
-    } else if (asJson) {
-      console.log(JSON.stringify(bundle, null, 2));
-    } else {
-      console.log(`\n${C.bold}=== ${bundle.cmakeFilename} ===${C.reset}\n${bundle.cmakeToolchain}`);
-      console.log(`${C.bold}=== ${bundle.qemuFilename} ===${C.reset}\n${bundle.qemuScript}`);
-      console.log(`${C.bold}=== Host Build Recipe ===${C.reset}\n${bundle.mkifsSnippet}`);
+      if (opts.write && changedFiles) console.error('Originals retained as *.qnxscope.bak. Use fix <target> --restore to undo.');
     }
   } else {
-    console.error(`Unknown command: ${cmd}`);
-    usage();
-    process.exit(1);
+    if (command === 'migrate' && opts.write) {
+      if (fs.existsSync(opts.write)) {
+        const output = fs.lstatSync(opts.write);
+        const input = fs.statSync(target);
+        if (!output.isFile() || output.nlink !== 1 || (output.dev === input.dev && output.ino === input.ino)) {
+          throw new Error('Choose a separate regular output file. Use fix --write for in-place edits.');
+        }
+      }
+      fs.writeFileSync(opts.write, plans[0].fixedSource, 'utf8');
+    }
+    if (format === 'json') console.log(JSON.stringify(command === 'audit' ? projectJSON(target, plans) : plans[0].before, null, 2));
+    else if (format === 'text') printAnalysis(plans, command);
+    else console.log(formatReport(plans, format));
   }
-} catch (err) {
-  console.error(`QNXScope Error: ${err.message}`);
-  process.exit(1);
+  // Set exitCode after emitting the report so piped stdout cannot be truncated by process.exit().
+  if (opts['fail-on-critical'] && gate.totals.critical) process.exitCode = 2;
 }
+
+try { main(process.argv.slice(2)); }
+catch (error) { console.error('QNXScope error: ' + error.message); process.exitCode = 1; }

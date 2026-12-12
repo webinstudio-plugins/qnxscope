@@ -5,18 +5,22 @@
 
 [+script] .script = {
     display_msg "Booting Medical Infusion Pump (QNX OS 8.0 aarch64le)"
-    slogger2 -b 128
+    slogger2
     waitfor /dev/slog 4
-    on -T io_sock_t -u 120:120 io-sock -m pci -d genic
+    on -T io_sock_t -u 120:120 io-sock -m pci -o config=/proc/boot/stack.cfg -d em
     waitfor /dev/socket 5
-    sysctl -w qnx.priority=24
-    sysctl -w net.isr.maxthreads=2
     on -T pump_ctrl_t -u 100:100 pump_bolus_daemon &
 }
 
-[autoso]
+[autoso=add]
+stack.cfg = {
+qnx.priority="24"
+net.isr.maxthreads="2"
+}
 [uid=0 gid=0 perms=0444] /proc/boot/secpol.bin=secpol.bin
 mods-pci.so
+devs-em.so
+on
 slogger2
 io-sock
 sysctl

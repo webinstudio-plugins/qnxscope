@@ -4,3 +4,9 @@ dist/
 *.log
 .env
 .env.local
+.qnxscope-local/
+*.qnxscope.bak
+
+*.mp4
+codex_qnx_v2_report.md
+demo_v2/
