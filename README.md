@@ -2,7 +2,7 @@
 
 **Find migration blockers, review an exact patch and test scheduling decisions from a development host.** QNXScope targets QNX OS 8.0 on `aarch64le` and `x86_64`. The CLI and React workbench use the same deterministic JavaScript analyzers.
 
-[Open the workbench](https://webinstudio-plugins.github.io/qnxscope/) · [Watch 1080p Live Demo](https://youtu.be/VK-JIWHGXRo) · [Try the APS migration simulator](https://webinstudio-plugins.github.io/qnxscope/#aps) · [Start the six interactive labs](https://webinstudio-plugins.github.io/qnxscope/#codelab) · [Read the tutorial](./docs/CODELAB.md) · [CI workflow](./docs/examples/qnxscope-ci.yml)
+[Open the workbench](https://webinstudio-plugins.github.io/qnxscope/) · [Watch 1080p Live Demo](https://youtu.be/BqX8-KO_NU4) · [Try the APS migration simulator](https://webinstudio-plugins.github.io/qnxscope/#aps) · [Start the six interactive labs](https://webinstudio-plugins.github.io/qnxscope/#codelab) · [Read the tutorial](./docs/CODELAB.md) · [CI workflow](./docs/examples/qnxscope-ci.yml)
 
 ![Release gate showing the ADAS migration backlog and a measured scheduling interval from the fixture](./docs/images/01-overview.png)
 
